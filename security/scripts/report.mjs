@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
-import { isAbsolute, relative } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 
 const [kind, filename, label = kind] = process.argv.slice(2)
 const summaryLimit = 75
@@ -74,6 +74,32 @@ function summarizeVitest(report) {
   })
 }
 
+function summarizePlaywright(report) {
+  const knownFile = repositoryFiles()
+  const root = report.config.rootDir
+  const location = ({ file, line }) => {
+    const path = typeof file === 'string' && knownFile(resolve(root, file))
+    const number = lineNumber(line)
+    return '`' + (path || 'path withheld') + (path && number ? ':' + number : '') + '`'
+  }
+
+  function summarizeSuite(suite) {
+    const failures = (suite.specs ?? []).filter(spec => spec.tests.some(test => test.status === 'unexpected'))
+    return [
+      ...failures.map(spec => location(spec) + ' · browser test failed'),
+      ...(suite.suites ?? []).flatMap(summarizeSuite),
+    ]
+  }
+
+  const runnerErrors = report.errors.map(error => {
+    const message = typeof error.message === 'string' ? error.message : ''
+    if (/^Timed out waiting \d+ms from config\.webServer\.$/.test(message)) return 'Test web server startup timed out'
+    if (message.startsWith('Process from config.webServer ')) return 'Test web server exited during startup'
+    return error.location ? location(error.location) + ' · browser runner error' : 'Browser runner error'
+  })
+  return [...runnerErrors, ...report.suites.flatMap(summarizeSuite)]
+}
+
 function formatSummary(heading, rows, limit) {
   const unique = [...new Set(rows)]
   const details = unique.slice(0, limit).map(row => '- ' + row)
@@ -81,7 +107,7 @@ function formatSummary(heading, rows, limit) {
   return ['### ' + heading, '', rows.length + ' matching entries', '', ...details, ''].join('\n')
 }
 
-const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest }
+const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest, playwright: summarizePlaywright }
 const heading = field(label, identifier) ?? 'Security diagnostics'
 let summary
 let log

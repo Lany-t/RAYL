@@ -42,6 +42,18 @@ run_test() {
   fi
 }
 
+run_playwright() {
+  local label=$1
+  shift
+  local report="$fixture_dir/$label.json" status=0
+  PLAYWRIGHT_JSON_OUTPUT_FILE="$report" run_test "$label" "$@" --reporter=list,json || status=$?
+  if (( status != 0 )); then
+    node security/scripts/report.mjs playwright "$report" "$label" ||
+      printf 'Unable to write the browser test summary.\n'
+  fi
+  return "$status"
+}
+
 DATABASE_URL="$RAYL_TEST_DATABASE_URL" run_test migrations pnpm db:migrate
 status=0
 RAYL_SECURITY_VITEST_REPORT="$fixture_dir/vitest-server.json" run_test typecheck-and-vitest pnpm check || status=$?
@@ -51,11 +63,11 @@ if (( status != 0 )); then
   exit "$status"
 fi
 run_test build pnpm build
-run_test browser-regression pnpm test:e2e
+run_playwright browser-regression pnpm test:e2e
 
 openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj '/CN=localhost' \
   -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$fixture_dir/key.pem" -out "$fixture_dir/cert.pem" \
   >/dev/null 2>&1
 export RAYL_LIVE_DATABASE_URL="$RAYL_TEST_DATABASE_URL"
 export RAYL_LIVE_TLS_KEY="$fixture_dir/key.pem" RAYL_LIVE_TLS_CERT="$fixture_dir/cert.pem"
-run_test live-https-regression pnpm test:e2e:live
+run_playwright live-https-regression pnpm test:e2e:live

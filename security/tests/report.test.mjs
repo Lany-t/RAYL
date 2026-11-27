@@ -101,3 +101,31 @@ test('the job log provides image entries beyond the summary limit', () => {
   assert.ok(!summary.includes('CVE-2000-1079'))
   assert.match(log, /CVE-2000-1079/)
 })
+
+test('Playwright reports keep failed test locations and redact runner and test details', () => {
+  const { summary, log } = render('playwright', {
+    config: { rootDir: resolve(root, 'tests') },
+    errors: [
+      { message: 'Process from config.webServer ' + privateText },
+      { message: 'Timed out waiting 60000ms from config.webServer.' },
+      { message: privateText, location: { file: resolve(root, 'tests/catalog.spec.ts'), line: 3 } },
+    ],
+    suites: [{ suites: [{ specs: [
+      { file: 'catalog.spec.ts', line: 42, title: privateText, tests: [
+        { status: 'unexpected', results: [{ error: { message: privateText } }] },
+        { status: 'expected' },
+      ] },
+      { file: 'catalog.spec.ts', line: 44, tests: [{ status: 'expected' }, { status: 'flaky' }] },
+      { file: '../' + privateText, line: 45, tests: [{ status: 'unexpected' }] },
+    ] }] }],
+  })
+  for (const output of [summary, log]) {
+    assert.match(output, /tests\/catalog\.spec\.ts:42` · browser test failed/)
+    assert.match(output, /tests\/catalog\.spec\.ts:3` · browser runner error/)
+    assert.match(output, /`path withheld` · browser test failed/)
+    assert.match(output, /Test web server exited during startup/)
+    assert.match(output, /Test web server startup timed out/)
+    assert.doesNotMatch(output, /:44|:45/)
+    assert.ok(!output.includes(privateText))
+  }
+})
