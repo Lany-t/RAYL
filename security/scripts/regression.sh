@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+
+unset DATABASE_URL PGPASSWORD TELEGRAM_BOT_TOKEN RAYL_TEST_DATABASE_URL RAYL_LIVE_DATABASE_URL
+unset RAYL_LIVE_CADDY RAYL_LIVE_RESTORE_MANIFEST RAYL_TRUSTED_PROXY RAYL_TELEGRAM_APP
+export RAYL_BUYER_NOTIFICATIONS=0
+export RAYL_FFMPEG_PATH
+RAYL_FFMPEG_PATH=$(command -v ffmpeg)
+mkdir -p "${RUNNER_TEMP:-"$PWD/.tmp"}"
+fixture_dir=$(mktemp -d "${RUNNER_TEMP:-"$PWD/.tmp"}/rayl-regression.XXXXXXXX")
+db=
+cleanup() {
+  if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null; fi
+  rm -f -- "$fixture_dir/key.pem" "$fixture_dir/cert.pem"
+}
+trap cleanup EXIT
+
+export POSTGRES_PASSWORD
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+db=$(docker run -d -e POSTGRES_PASSWORD -e POSTGRES_USER=rayl_qa -e POSTGRES_DB=rayl_security_qa \
+  -p 127.0.0.1::5432 postgres:18.7-trixie)
+port=$(docker port "$db" 5432/tcp)
+[[ "$port" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+qa_port=${BASH_REMATCH[1]}
+for ((attempt=0; attempt<45; attempt++)); do
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U rayl_qa -d rayl_security_qa >/dev/null; then break; fi
+  sleep 1
+done
+docker exec "$db" pg_isready -h 127.0.0.1 -U rayl_qa -d rayl_security_qa >/dev/null
+export RAYL_TEST_DATABASE_URL="postgresql://rayl_qa:$POSTGRES_PASSWORD@127.0.0.1:$qa_port/rayl_security_qa"
+unset POSTGRES_PASSWORD
+run_test() {
+  local label=$1
+  shift
+  if "$@" > "$fixture_dir/$label.log" 2>&1; then
+    printf '%s passed.\n' "$label"
+  else
+    printf '%s failed. Review test output privately.\n' "$label" >&2
+    return 1
+  fi
+}
+
+DATABASE_URL="$RAYL_TEST_DATABASE_URL" run_test migrations pnpm db:migrate
+run_test typecheck-and-vitest pnpm check
+run_test build pnpm build
+run_test browser-regression pnpm test:e2e
+
+openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj '/CN=localhost' \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$fixture_dir/key.pem" -out "$fixture_dir/cert.pem" \
+  >/dev/null 2>&1
+export RAYL_LIVE_DATABASE_URL="$RAYL_TEST_DATABASE_URL"
+export RAYL_LIVE_TLS_KEY="$fixture_dir/key.pem" RAYL_LIVE_TLS_CERT="$fixture_dir/cert.pem"
+run_test live-https-regression pnpm test:e2e:live

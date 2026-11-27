@@ -1,0 +1,33 @@
+# Состояние Security QA
+
+Дата: 27 ноября 2026. Этапы 0–11 начаты, итог первого прохода **NO-GO**. Проверяемая версия — рабочее дерево `C:/Dev/RAYL`, ветка `main` без коммитов. `git remote` пуст, `git rev-list --all --count` вернул 0. Проверенный SHA отсутствует. Git-индекс сохранён; исходные файлы уже были незатреканы.
+
+| Этап | Результат |
+| --- | --- |
+| 0 Discovery · 1 Threat modeling | Фактическая архитектура, роли, критические активы, STRIDE и матрица всех 253 требований L1/L2 в `docs/security`. На дату проверки матрица открыта |
+| 2 Toolchain · 3 Environment | Scanners, pin и отчёты в `security/configs`, `security/scripts`. Регрессия использует собственную PostgreSQL; пассивный ZAP использует отдельную внутреннюю Docker-сеть |
+| 4 Static · 5 Deep review | Три независимых ревью, 16 направлений и 14 записей в реестре. Узкий поиск PEM/GitHub/AWS-паттернов в исходниках не нашёл совпадений. Gitleaks, SAST и Trivy требуют запуска; это не вывод об отсутствии секретов или CVE |
+| 6 Dynamic | Браузерные HTTPS-сценарии и пассивный HTTP-анализ настроены. Активное сканирование и автоматическое воспроизведение уязвимостей в pipeline не включены |
+| 7 Hardening · 8 CI | Два заголовка Caddy в рабочей копии, шесть workflows и Dependabot. Настройки VPS, действующий GitHub CI и rulesets ещё требуют проверки |
+| 9 Findings · 10 Remediation | RAYL-011/012/013 — внесены изменения в приложение, 2 тестовых дополнения. Повторный PostgreSQL-прогон ожидается. RAYL-001, RAYL-002 и RAYL-003 — блокирующие для выпуска |
+| 11 Release gate | Критерии, незакрытые условия, действия владельца и отчёт сохранены. Promotion в production не выполнялся |
+
+## Результаты локальной проверки
+
+- Node 26.13.1. Типизация shared, database, server (включая test tsconfig) и miniapp прошла. Сборка TypeScript и Vite 8.3.8 прошла через локальные команды tsc/vite. В pnpm-проверке использовался доступный 12.23.0, но запуск `pnpm check` остановился на попытке проверки lockfile через сеть. Проект и CI фиксируют 12.21.0.
+- Vitest 5.1.1: 4 каталожных и 15 серверных пройдены. 30 PostgreSQL-сценариев пропущены. PostgreSQL 18 стартовала на одноразовом loopback-порту, но создание базы по TCP отказано (`10013`). Сервер остановлен. Отдельно в свежем экземпляре выполнены 16 миграций из журнала Drizzle, 142 SQL-оператора, 0 ошибок, 36 таблиц public.
+- Playwright 1.65.1: `playwright test --list` нашёл 84 обычных сценария. Playwright E2E и PostgreSQL-регрессия остались незапущенными.
+- Девять YAML-файлов разобраны, локальная проверка структуры, полномочий, изоляции пассивного плана и ID ASVS прошла. Docker, Semgrep, Gitleaks, Trivy и Lynis отсутствовали в текущем окружении. Bash из Git for Windows не стартовал из-за ограничения MSYS. Фактическая shell/Docker-совместимость подтверждается первым Linux-прогоном.
+- `pnpm audit --audit-level high --json` вернул `ERR_PNPM_AUDIT_BAD_RESPONSE`; отчёта о CVE нет. Локальные запросы к общим registry и GitHub были недоступны. GitHub Actions, Codex Security и VPS не авторизовывались. Платных операций не было.
+
+## Изменённые пути
+
+- `.github/workflows/security-*.yml`, `.github/dependabot.yml`, `security/configs`, `security/scripts`, `docs/SECURITY.md`, `docs/security`.
+- `apps/server/src/applications/routes.ts`, `apps/server/src/catalog/store.ts`, `apps/server/src/wanted/store.ts`, `apps/server/test/applications-postgres.test.ts`, `apps/server/test/catalog-postgres.test.ts`, `infrastructure/Caddyfile`.
+- Сырые диагностические материалы находятся под имеющимся исключением `.tmp/`. В GitHub Actions отчёты остаются у runner, загрузка артефактов отключена.
+
+## Продолжение
+
+1. После получения URL канонического частного репозитория согласовать работу с исходным SHA. Для нового Git сначала провести локальную проверку исходников и убедиться в отсутствии секретов в выбранном наборе файлов. Для истории использовать подтверждённый полный checkout и `bash security/scripts/scan.sh secrets-history`.
+2. На Linux runner использовать команды [README.md](README.md), начиная с `bash security/scripts/scan.sh secrets`. Выполнить GitHub checks и `bash security/scripts/regression.sh` после `pnpm install --frozen-lockfile` и установки Edge/FFmpeg/OpenSSL. Зафиксировать SHA, диагностику, результаты и пройти повторное review RAYL-011/012/013.
+3. Собрать подтверждения среды, договориться о политике доступа и данных, закрыть работу с копиями по [OWNER_ACTIONS.md](OWNER_ACTIONS.md) и пересмотреть [release-gate.md](release-gate.md).

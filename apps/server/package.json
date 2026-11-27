@@ -1,0 +1,26 @@
+{
+  "name": "@rayl/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "start": "node dist/main.js",
+    "test": "pnpm --filter @rayl/shared --filter @rayl/database build && vitest run",
+    "admin:bootstrap": "node dist/bootstrap-admin.js",
+    "internal:access": "node dist/internal/access-cli.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@fastify/rate-limit": "11.3.0",
+    "@rayl/database": "workspace:*",
+    "@rayl/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,2 @@
+CREATE TYPE "public"."listing_availability" AS ENUM('available', 'reserved', 'sold');--> statement-breakpoint
+ALTER TABLE "listings" ADD COLUMN "availability" "listing_availability" DEFAULT 'available' NOT NULL;

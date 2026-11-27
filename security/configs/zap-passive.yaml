@@ -1,0 +1,30 @@
+env:
+  contexts:
+    - name: rayl-local
+      urls: ['http://rayl-qa-api:3000']
+      includePaths: ['^http://rayl-qa-api:3000/api/(health|listings)$']
+  parameters:
+    failOnError: true
+    failOnWarning: true
+    continueOnFailure: false
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+      maxAlertsPerRule: 20
+  - type: requestor
+    requests:
+      - url: http://rayl-qa-api:3000/api/health
+        method: GET
+        responseCode: 200
+      - url: http://rayl-qa-api:3000/api/listings
+        method: GET
+        responseCode: 200
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: zap-passive.json

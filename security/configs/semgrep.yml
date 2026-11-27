@@ -1,0 +1,20 @@
+rules:
+  - id: rayl-tls-verification-disabled
+    message: Preserve TLS certificate verification in production code.
+    languages: [javascript, typescript]
+    severity: ERROR
+    pattern-either:
+      - pattern: "{..., rejectUnauthorized: false, ...}"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+  - id: rayl-child-process-shell
+    message: Pass executable arguments separately and retain shell-free process launch.
+    languages: [javascript, typescript]
+    severity: ERROR
+    pattern-either:
+      - pattern: "{..., shell: true, ...}"
+      - pattern: require("node:child_process").exec(...)
+  - id: rayl-drizzle-raw-template
+    message: Review raw SQL built using interpolation. Prefer Drizzle's parameterized SQL tag.
+    languages: [javascript, typescript]
+    severity: WARNING
+    pattern: 'sql.raw(`...${$VALUE}...`)'

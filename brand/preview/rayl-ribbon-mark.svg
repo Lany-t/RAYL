@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">RAYL — лента</title>
+  <rect width="256" height="256" fill="#0B0D0B"/>
+  <g fill="#C7E86B" transform="translate(128 129) scale(1.16) translate(-128 -128)">
+    <path d="M50 61 L71 48 H147 C184 48 204 64 204 90 C204 114 188 127 167 138 L150 147 L196 177 L169 202 L113 165 C96 154 97 140 113 129 L148 107 C159 100 165 95 162 88 C160 83 152 81 140 81 H90 Z M53 73 L90 92 V192 L71 182 L53 202 Z"/>
+  </g>
+</svg>

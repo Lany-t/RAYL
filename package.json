@@ -1,0 +1,24 @@
+{
+  "name": "rayl",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @rayl/miniapp dev",
+    "preview": "pnpm --filter @rayl/miniapp preview",
+    "build": "pnpm -r build",
+    "check": "pnpm -r typecheck && pnpm test",
+    "test": "vitest run tests/catalog.test.ts && pnpm --filter @rayl/server test",
+    "db:generate": "pnpm --filter @rayl/database generate",
+    "db:migrate": "pnpm --filter @rayl/database build && pnpm --filter @rayl/database migrate",
+    "test:e2e": "playwright test",
+    "test:e2e:live": "playwright test -c playwright.live.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "26.6.6",
+    "vitest": "5.1.1"
+  }
+}

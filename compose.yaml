@@ -1,0 +1,97 @@
+name: rayl-stage
+
+x-server-build: &server-build
+  context: .
+  dockerfile: infrastructure/Dockerfile
+  target: server
+
+x-database-env: &database-env
+  DATABASE_URL: postgresql://rayl@db:5432/rayl
+  PGPASSWORD: ${RAYL_DB_PASSWORD:?Set RAYL_DB_PASSWORD}
+
+services:
+  db:
+    image: postgres:18.7-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rayl
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      RAYL_DB_PASSWORD: ${RAYL_DB_PASSWORD:?Set RAYL_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./infrastructure/init-db.sql:/docker-entrypoint-initdb.d/01-rayl.sql:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rayl", "-d", "rayl"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: *server-build
+    environment: *database-env
+    command: ["node", "database/dist/migrate.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [database]
+
+  api:
+    build: *server-build
+    restart: unless-stopped
+    environment:
+      <<: *database-env
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
+      RAYL_ORIGIN: https://${RAYL_DOMAIN:?Set RAYL_DOMAIN}
+      RAYL_BUYER_NOTIFICATIONS: ${RAYL_BUYER_NOTIFICATIONS:-1}
+      RAYL_TELEGRAM_APP: ${RAYL_TELEGRAM_APP:-}
+      RAYL_RELEASE: ${RAYL_RELEASE:-}
+      RAYL_DEPLOYED_AT: ${RAYL_DEPLOYED_AT:-}
+      RAYL_HOST: 0.0.0.0
+      RAYL_TRUSTED_PROXY: ${RAYL_PROXY_PREFIX:-172.29.73}.2
+      RAYL_SELLER_HOSTS: avito.ru,www.avito.ru
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [frontend, database]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  caddy:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile
+      target: web
+    restart: unless-stopped
+    environment:
+      RAYL_DOMAIN: ${RAYL_DOMAIN:?Set RAYL_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      frontend:
+        ipv4_address: ${RAYL_PROXY_PREFIX:-172.29.73}.2
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  frontend:
+    ipam:
+      config:
+        - subnet: ${RAYL_PROXY_PREFIX:-172.29.73}.0/24
+          ip_range: ${RAYL_PROXY_PREFIX:-172.29.73}.128/25
+  database:
+    internal: true
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

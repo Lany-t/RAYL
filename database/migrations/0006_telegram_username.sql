@@ -1,0 +1,2 @@
+ALTER TABLE "users" ADD COLUMN "telegram_username" text;--> statement-breakpoint
+CREATE INDEX "users_telegram_username" ON "users" USING btree ("telegram_username") WHERE "users"."telegram_username" IS NOT NULL;

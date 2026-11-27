@@ -1,0 +1,40 @@
+(defaults) {
+}
+
+{
+	log default {
+		format filter {
+			fields {
+				request>headers delete
+				request>uri delete
+			}
+		}
+	}
+	import {$RAYL_CADDY_OPTIONS:defaults}
+}
+
+{$RAYL_DOMAIN} {
+	root * "{$RAYL_WEB_ROOT:/srv}"
+	import {$RAYL_TLS:defaults}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	@api path /api /api/*
+	handle @api {
+		request_body {
+			max_size 33554432
+		}
+		reverse_proxy {$RAYL_API_UPSTREAM:api:3000}
+	}
+
+	handle /assets/* {
+		file_server
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

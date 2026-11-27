@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.tmp/
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+*.log

@@ -1,0 +1,13 @@
+(loopback_options) {
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	default_bind 127.0.0.1
+	skip_install_trust
+}
+
+(fixture_tls) {
+	tls "{$RAYL_LIVE_TLS_CERT}" "{$RAYL_LIVE_TLS_KEY}"
+}
+
+import ../infrastructure/Caddyfile
