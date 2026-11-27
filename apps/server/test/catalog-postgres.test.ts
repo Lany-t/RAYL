@@ -34,11 +34,16 @@ describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
   let removed: Awaited<ReturnType<typeof publish>>
   let draftId: string
   let media: Awaited<ReturnType<typeof seedEvidence>>
+  let loginPeer = 0
   const brand = 'Synthetic ' + randomUUID()
 
   async function login(id = telegramId()) {
     const initData = signedData(initialTime / 1000, id)
-    const response = await app.inject({ method: 'POST', url: '/api/auth/telegram', headers: { origin }, payload: { initData } })
+    // Each signed-in fixture represents an independent client.
+    const remoteAddress = '2001:db8::' + (++loginPeer).toString(16)
+    const response = await app.inject({
+      method: 'POST', url: '/api/auth/telegram', remoteAddress, headers: { origin }, payload: { initData },
+    })
     expect(response.statusCode).toBe(201)
     return { initData, userId: response.json().user.id as string, headers: {
       cookie: String(response.headers['set-cookie']).split(';')[0], origin, 'x-csrf-token': response.json().csrfToken as string,
