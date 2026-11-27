@@ -27,6 +27,8 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           install: false
+      - name: Verify security report redaction
+        run: node --test security/tests/report.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps msedge
       - name: Provision FFmpeg and OpenSSL

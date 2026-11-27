@@ -563,7 +563,7 @@ describe.skipIf(!url)('applications on PostgreSQL 18', () => {
     const draft = await setFields(await createDraft())
     const path = sellerPath(draft.id)
     expect((await send('POST', path + '/photos?version=' + draft.version,
-      { 'content-type': 'application/octet-stream' }, original)).statusCode).toBe(401)
+      { origin, 'content-type': 'application/octet-stream' }, original)).statusCode).toBe(401)
     expect((await send('POST', path + '/photos?version=' + draft.version,
       { ...seller.headers, 'content-type': 'image/jpeg' }, original)).statusCode).toBe(415)
     expect((await upload(draft, Buffer.alloc(photoLimits.bytes + 1))).statusCode).toBe(413)

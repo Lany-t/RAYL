@@ -1,0 +1,2 @@
+# False positive RAYL-015. A generated-in-tests wishlist link replaces the previous mock UUID.
+111ab6911940037751829cc6998591586332a0d9:tests/buyer-tools.spec.ts:generic-api-key:8

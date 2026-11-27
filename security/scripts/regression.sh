@@ -43,7 +43,13 @@ run_test() {
 }
 
 DATABASE_URL="$RAYL_TEST_DATABASE_URL" run_test migrations pnpm db:migrate
-run_test typecheck-and-vitest pnpm check
+status=0
+RAYL_SECURITY_VITEST_REPORT="$fixture_dir/vitest-server.json" run_test typecheck-and-vitest pnpm check || status=$?
+if (( status != 0 )); then
+  node security/scripts/report.mjs vitest "$fixture_dir/vitest-server.json" server-tests ||
+    printf 'Unable to write the server test summary.\n'
+  exit "$status"
+fi
 run_test build pnpm build
 run_test browser-regression pnpm test:e2e
 
