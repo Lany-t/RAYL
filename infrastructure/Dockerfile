@@ -17,8 +17,11 @@ FROM workspace AS production-deps
 RUN pnpm --filter @rayl/server... install --prod --frozen-lockfile
 
 FROM node:26.13.1-trixie-slim AS server
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libzstd1 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw libx264 \
+    && rm -rf /usr/local/lib/node_modules/npm \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=production-deps /app/ ./

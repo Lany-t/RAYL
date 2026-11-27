@@ -48,8 +48,8 @@ test('secret reports keep coordinates and exclude matched text and unknown paths
   assert.ok(!log.includes('bad|value'))
 })
 
-test('image reports retain high-severity IDs and package versions only', () => {
-  const { summary, log } = render('images', { Results: [{ Vulnerabilities: [
+test('image reports retain high-severity IDs, package versions and safe binary locations', () => {
+  const { summary, log } = render('images', { Results: [{ Target: 'usr/local/bin/demo', Vulnerabilities: [
     {
       VulnerabilityID: 'CVE-2000-1234', Severity: 'HIGH', PkgName: 'demo',
       InstalledVersion: '1.0.0', FixedVersion: '1.0.1, 1.1.0',
@@ -60,6 +60,7 @@ test('image reports retain high-severity IDs and package versions only', () => {
   assert.match(summary, /HIGH .*CVE-2000-1234/)
   assert.match(summary, /demo@1\.0\.0/)
   assert.match(summary, /fixed in .*1\.0\.1, 1\.1\.0/)
+  assert.match(summary, /binary .*usr\/local\/bin\/demo/)
   assert.ok(!summary.includes('CVE-2000-1235'))
   assert.ok(!summary.includes(privateText))
   assert.match(log, /HIGH .*CVE-2000-1234/)
@@ -70,18 +71,22 @@ test('Vitest reports retain file and test location without failure text', () => 
   const { summary, log } = render('vitest', { testResults: [{
     name: resolve(root, 'apps/server/test/auth.test.ts'), status: 'failed',
     assertionResults: [
-      { status: 'failed', title: privateText, location: { line: 20 }, failureMessages: [privateText] },
+      {
+        status: 'failed', title: privateText, location: { line: 20 },
+        failureMessages: ['AssertionError: expected 403 to be 200\n    at ' +
+          resolve(root, 'apps/server/test/auth.test.ts') + ':22:5\n' + privateText],
+      },
       { status: 'passed', location: { line: 24 } },
     ],
   }, {
     name: resolve(root, 'apps/server/test/postgres.test.ts'), status: 'failed',
     message: privateText, assertionResults: [],
   }] })
-  assert.match(summary, /apps\/server\/test\/auth\.test\.ts:20/)
+  assert.match(summary, /apps\/server\/test\/auth\.test\.ts:22.*actual 403, expected 200/)
   assert.match(summary, /apps\/server\/test\/postgres\.test\.ts.*suite failed/)
   assert.ok(!summary.includes(':24'))
   assert.ok(!summary.includes(privateText))
-  assert.match(log, /apps\/server\/test\/auth\.test\.ts:20/)
+  assert.match(log, /apps\/server\/test\/auth\.test\.ts:22.*actual 403, expected 200/)
 })
 
 test('the job log provides image entries beyond the summary limit', () => {

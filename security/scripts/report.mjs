@@ -46,9 +46,22 @@ function summarizeImages(report) {
       const fixed = typeof finding.FixedVersion === 'string'
         ? finding.FixedVersion.split(/,\s*/).map(value => field(value, version)).filter(Boolean)
         : []
+      const binary = field(result.Target, /^\/?usr\/(?:local\/)?(?:s?bin)\/[a-zA-Z0-9_.+-]{1,80}$/)
       return finding.Severity + ' `' + id + '` · `' + pkg + '@' + current + '`' +
-        (fixed.length ? ' · fixed in `' + fixed.slice(0, 8).join(', ') + '`' : ' · fix version unavailable')
+        (fixed.length ? ' · fixed in `' + fixed.slice(0, 8).join(', ') + '`' : ' · fix version unavailable') +
+        (binary ? ' · binary `' + binary + '`' : '')
     }))
+}
+
+function failedAssertion(test, file) {
+  const messages = (test.failureMessages ?? []).filter(message => typeof message === 'string')
+  const assertion = messages.join('\n').replaceAll('\\', '/')
+  const frames = assertion.matchAll(/(?:^|[\s(])([^\s()]+):(\d+):\d+\)?(?=\s|$)/gm)
+  const frame = file && [...frames].find(([, path]) => path === file || path.endsWith('/' + file))
+  const line = (frame && lineNumber(Number(frame[2]))) || lineNumber(test.location?.line)
+  const numericMismatch = assertion.match(/^(?:AssertionError: )?expected ([1-5]\d\d) to be ([1-5]\d\d)(?:\b|$)/m)
+  const detail = numericMismatch ? ' (actual ' + numericMismatch[1] + ', expected ' + numericMismatch[2] + ')' : ''
+  return '`' + (file ?? 'path withheld') + (line && file ? ':' + line : '') + '` · test failed' + detail
 }
 
 function summarizeVitest(report) {
@@ -57,10 +70,7 @@ function summarizeVitest(report) {
     const file = knownFile(suite.name)
     const failures = (suite.assertionResults ?? []).filter(test => test.status === 'failed')
     if (!failures.length) return suite.status === 'failed' ? ['`' + (file ?? 'path withheld') + '` · suite failed'] : []
-    return failures.map(test => {
-      const location = lineNumber(test.location?.line)
-      return '`' + (file ?? 'path withheld') + (location && file ? ':' + location : '') + '` · test failed'
-    })
+    return failures.map(test => failedAssertion(test, file))
   })
 }
 
