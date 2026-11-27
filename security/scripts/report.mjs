@@ -3,7 +3,8 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
 
 const [kind, filename, label = kind] = process.argv.slice(2)
-const limit = 75
+const summaryLimit = 75
+const logLimit = 1000
 const field = (value, pattern) => typeof value === 'string' && pattern.test(value) ? value : undefined
 const lineNumber = value => Number.isSafeInteger(value) && value > 0 ? value : undefined
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/
@@ -63,19 +64,26 @@ function summarizeVitest(report) {
   })
 }
 
-const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest }
-const heading = field(label, identifier) ?? 'Security diagnostics'
-let summary
-try {
-  const report = JSON.parse(readFileSync(filename, 'utf8'))
-  const rows = summarize[kind](report)
+function formatSummary(heading, rows, limit) {
   const unique = [...new Set(rows)]
   const details = unique.slice(0, limit).map(row => '- ' + row)
   if (unique.length > limit) details.push('- ' + (unique.length - limit) + ' additional entries')
-  summary = ['### ' + heading, '', rows.length + ' matching entries', '', ...details, ''].join('\n')
+  return ['### ' + heading, '', rows.length + ' matching entries', '', ...details, ''].join('\n')
+}
+
+const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest }
+const heading = field(label, identifier) ?? 'Security diagnostics'
+let summary
+let log
+try {
+  const report = JSON.parse(readFileSync(filename, 'utf8'))
+  const rows = summarize[kind](report)
+  summary = formatSummary(heading, rows, summaryLimit)
+  log = formatSummary(heading, rows, logLimit)
 } catch {
   summary = '### ' + heading + '\n\nStructured report unavailable. Review the diagnostics in a trusted local run.\n'
+  log = summary
 }
 
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n')
-else console.log(summary)
+console.log(log)

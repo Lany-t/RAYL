@@ -16,11 +16,13 @@ function render(kind, report) {
   const summary = join(directory, 'summary.md')
   try {
     writeFileSync(input, JSON.stringify(report))
-    execFileSync(process.execPath, [script, kind, input], {
+    const log = execFileSync(process.execPath, [script, kind, input], {
       cwd: root,
       env: { ...process.env, GITHUB_STEP_SUMMARY: summary },
+      encoding: 'utf8',
     })
-    return readFileSync(summary, 'utf8')
+    assert.ok(!log.includes(privateText))
+    return { summary: readFileSync(summary, 'utf8'), log }
   } finally {
     for (const path of [input, summary]) if (existsSync(path)) unlinkSync(path)
     rmdirSync(directory)
@@ -28,7 +30,7 @@ function render(kind, report) {
 }
 
 test('secret reports keep coordinates and exclude matched text and unknown paths', () => {
-  const summary = render('secrets', [
+  const { summary, log } = render('secrets', [
     {
       File: '/src/apps/server/test/telegram-data.ts', RuleID: 'telegram-bot-api-token',
       StartLine: 8, Commit: '0123456789abcdef0123456789abcdef01234567',
@@ -42,10 +44,12 @@ test('secret reports keep coordinates and exclude matched text and unknown paths
   assert.match(summary, /path withheld/)
   assert.ok(!summary.includes(privateText))
   assert.ok(!summary.includes('bad|value'))
+  assert.match(log, /apps\/server\/test\/telegram-data\.ts:8/)
+  assert.ok(!log.includes('bad|value'))
 })
 
 test('image reports retain high-severity IDs and package versions only', () => {
-  const summary = render('images', { Results: [{ Vulnerabilities: [
+  const { summary, log } = render('images', { Results: [{ Vulnerabilities: [
     {
       VulnerabilityID: 'CVE-2000-1234', Severity: 'HIGH', PkgName: 'demo',
       InstalledVersion: '1.0.0', FixedVersion: '1.0.1, 1.1.0',
@@ -58,10 +62,12 @@ test('image reports retain high-severity IDs and package versions only', () => {
   assert.match(summary, /fixed in .*1\.0\.1, 1\.1\.0/)
   assert.ok(!summary.includes('CVE-2000-1235'))
   assert.ok(!summary.includes(privateText))
+  assert.match(log, /HIGH .*CVE-2000-1234/)
+  assert.ok(!log.includes('CVE-2000-1235'))
 })
 
 test('Vitest reports retain file and test location without failure text', () => {
-  const summary = render('vitest', { testResults: [{
+  const { summary, log } = render('vitest', { testResults: [{
     name: resolve(root, 'apps/server/test/auth.test.ts'), status: 'failed',
     assertionResults: [
       { status: 'failed', title: privateText, location: { line: 20 }, failureMessages: [privateText] },
@@ -75,4 +81,18 @@ test('Vitest reports retain file and test location without failure text', () => 
   assert.match(summary, /apps\/server\/test\/postgres\.test\.ts.*suite failed/)
   assert.ok(!summary.includes(':24'))
   assert.ok(!summary.includes(privateText))
+  assert.match(log, /apps\/server\/test\/auth\.test\.ts:20/)
+})
+
+test('the job log provides image entries beyond the summary limit', () => {
+  const { summary, log } = render('images', {
+    Results: [{
+      Vulnerabilities: Array.from({ length: 80 }, (_, index) => ({
+        VulnerabilityID: 'CVE-2000-' + (1000 + index), Severity: 'HIGH', PkgName: 'demo',
+      })),
+    }],
+  })
+  assert.match(summary, /5 additional entries/)
+  assert.ok(!summary.includes('CVE-2000-1079'))
+  assert.match(log, /CVE-2000-1079/)
 })
