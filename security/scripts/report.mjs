@@ -1,0 +1,89 @@
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, readFileSync } from 'node:fs'
+import { isAbsolute, relative } from 'node:path'
+
+const [kind, filename, label = kind] = process.argv.slice(2)
+const summaryLimit = 75
+const logLimit = 1000
+const field = (value, pattern) => typeof value === 'string' && pattern.test(value) ? value : undefined
+const lineNumber = value => Number.isSafeInteger(value) && value > 0 ? value : undefined
+const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/
+const packageName = /^[@a-zA-Z0-9][a-zA-Z0-9_.+/@-]{0,127}$/
+const version = /^[a-zA-Z0-9][a-zA-Z0-9_.+~:-]{0,79}$/
+
+function repositoryFiles() {
+  const files = new Set(execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+  }).split('\0'))
+  return input => {
+    if (typeof input !== 'string') return
+    let path = input.replaceAll('\\', '/')
+    if (path.startsWith('/src/')) path = path.slice(5)
+    else if (isAbsolute(path)) path = relative(process.cwd(), path).replaceAll('\\', '/')
+    if (/^[a-zA-Z0-9_.\/-]+$/.test(path) && files.has(path)) return path
+  }
+}
+
+function summarizeSecrets(report) {
+  const knownFile = repositoryFiles()
+  return report.map(finding => {
+    const rule = field(finding.RuleID, identifier) ?? 'unknown rule'
+    const path = knownFile(finding.File) ?? 'path withheld'
+    const line = lineNumber(finding.StartLine)
+    const commit = field(finding.Commit, /^[0-9a-f]{40}$/)?.slice(0, 12)
+    return '`' + rule + '` at `' + path + (line ? ':' + line : '') + '`' +
+      (commit ? ' in `' + commit + '`' : '')
+  })
+}
+
+function summarizeImages(report) {
+  return report.Results.flatMap(result => (result.Vulnerabilities ?? [])
+    .filter(finding => finding.Severity === 'CRITICAL' || finding.Severity === 'HIGH')
+    .map(finding => {
+      const id = field(finding.VulnerabilityID, identifier) ?? 'unknown advisory'
+      const pkg = field(finding.PkgName, packageName) ?? 'unknown package'
+      const current = field(finding.InstalledVersion, version) ?? 'unknown version'
+      const fixed = typeof finding.FixedVersion === 'string'
+        ? finding.FixedVersion.split(/,\s*/).map(value => field(value, version)).filter(Boolean)
+        : []
+      return finding.Severity + ' `' + id + '` · `' + pkg + '@' + current + '`' +
+        (fixed.length ? ' · fixed in `' + fixed.slice(0, 8).join(', ') + '`' : ' · fix version unavailable')
+    }))
+}
+
+function summarizeVitest(report) {
+  const knownFile = repositoryFiles()
+  return report.testResults.flatMap(suite => {
+    const file = knownFile(suite.name)
+    const failures = (suite.assertionResults ?? []).filter(test => test.status === 'failed')
+    if (!failures.length) return suite.status === 'failed' ? ['`' + (file ?? 'path withheld') + '` · suite failed'] : []
+    return failures.map(test => {
+      const location = lineNumber(test.location?.line)
+      return '`' + (file ?? 'path withheld') + (location && file ? ':' + location : '') + '` · test failed'
+    })
+  })
+}
+
+function formatSummary(heading, rows, limit) {
+  const unique = [...new Set(rows)]
+  const details = unique.slice(0, limit).map(row => '- ' + row)
+  if (unique.length > limit) details.push('- ' + (unique.length - limit) + ' additional entries')
+  return ['### ' + heading, '', rows.length + ' matching entries', '', ...details, ''].join('\n')
+}
+
+const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest }
+const heading = field(label, identifier) ?? 'Security diagnostics'
+let summary
+let log
+try {
+  const report = JSON.parse(readFileSync(filename, 'utf8'))
+  const rows = summarize[kind](report)
+  summary = formatSummary(heading, rows, summaryLimit)
+  log = formatSummary(heading, rows, logLimit)
+} catch {
+  summary = '### ' + heading + '\n\nStructured report unavailable. Review the diagnostics in a trusted local run.\n'
+  log = summary
+}
+
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n')
+console.log(log)

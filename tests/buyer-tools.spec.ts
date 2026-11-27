@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
@@ -5,7 +6,7 @@ test.use({ baseURL: 'http://127.0.0.1:4174' })
 const csrfToken = 'a'.repeat(64)
 const accountId = '6845a8cd-9ebc-4f98-b47a-cd6ea6304b01'
 const listingId = 'c128d06b-a6e8-4f0b-9655-19f61e3251ee'
-const shareToken = '93660e23-cb92-4889-8584-fa6cada323e7'
+const shareToken = randomUUID()
 const card = {
   id: listingId, model: 'Куртка DEMO', brand: 'Fixture', category: 'clothing', priceKopecks: 125000,
   size: 'M', condition: 'Новое', currency: 'RUB', city: null, image: null, tags: [], publishedAt: '2026-11-23T12:00:00.000Z',

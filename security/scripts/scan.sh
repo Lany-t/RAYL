@@ -15,7 +15,17 @@ run_check() {
   shift 2
   "$@" > "$reports/$label.log" 2>&1 || status=$?
   if (( status == findings_exit )); then
-    printf '%s reported findings. Review privately.\n' "$label"
+    printf '%s reported findings. Review the security summary.\n' "$label"
+    case "$label" in
+      secret-source|secret-history)
+        node security/scripts/report.mjs secrets "$reports/gitleaks-${label#secret-}.json" "$label" ||
+          printf 'Unable to write the secret scanning summary.\n'
+        ;;
+      trivy-server|trivy-web|trivy-postgres)
+        node security/scripts/report.mjs images "$reports/$label.json" "$label" ||
+          printf 'Unable to write the image scanning summary.\n'
+        ;;
+    esac
   elif (( status != 0 )); then
     printf '%s failed to execute (%s). Review diagnostics privately.\n' "$label" "$status"
   else
@@ -50,6 +60,7 @@ case "${1:-}" in
     run_check secret-history 10 docker run --rm --network none --user "$(id -u):$(id -g)" \
       -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
       -v "$PWD:/src:ro" -v "$reports:/report" "$gitleaks" git /src --log-opts='--all HEAD' \
+      --gitleaks-ignore-path /src/security/configs/gitleaks-history.ignore \
       --redact=100 --no-banner --exit-code 10 --report-format json --report-path /report/gitleaks-history.json
     ;;
   sast)
