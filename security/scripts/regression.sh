@@ -3,6 +3,12 @@ set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
 
+postgres_target=${1-postgres}
+if (( $# > 1 )) || [[ "$postgres_target" != postgres && "$postgres_target" != postgres-libxml2-preview ]]; then
+  printf 'Usage: bash security/scripts/regression.sh [postgres|postgres-libxml2-preview]\n' >&2
+  exit 2
+fi
+
 unset DATABASE_URL PGPASSWORD TELEGRAM_BOT_TOKEN RAYL_TEST_DATABASE_URL RAYL_LIVE_DATABASE_URL
 unset RAYL_LIVE_CADDY RAYL_LIVE_RESTORE_MANIFEST RAYL_TRUSTED_PROXY RAYL_TELEGRAM_APP
 export RAYL_BUYER_NOTIFICATIONS=0
@@ -41,7 +47,7 @@ chmod 700 "$RAYL_FFMPEG_PATH"
 "$RAYL_FFMPEG_PATH" -version > "$fixture_dir/ffmpeg-version.log" 2>&1
 printf 'FFmpeg 9.1 is ready for regression.\n'
 
-docker build --file infrastructure/Dockerfile --target postgres -t "$postgres_image" . \
+docker build --file infrastructure/Dockerfile --target "$postgres_target" -t "$postgres_image" . \
   > "$fixture_dir/build-postgres.log" 2>&1 || {
   printf 'PostgreSQL image build failed. Review diagnostics privately.\n' >&2
   exit 1
@@ -65,7 +71,10 @@ if [[ ! "$postgres_uid" =~ ^[1-9][0-9]*$ || "$process_uid" != "$postgres_uid" ]]
   printf 'PostgreSQL started with an unexpected effective user.\n' >&2
   exit 1
 fi
-printf 'PostgreSQL is running as the postgres user.\n'
+printf 'PostgreSQL target %s is running as the postgres user.\n' "$postgres_target"
+if [[ "$postgres_target" == postgres-libxml2-preview ]]; then
+  docker exec "$db" dpkg-query -W -f='Patched libxml2 package: ${Version}\n' libxml2
+fi
 export RAYL_TEST_DATABASE_URL="postgresql://rayl_qa:$POSTGRES_PASSWORD@127.0.0.1:$qa_port/rayl_security_qa"
 unset POSTGRES_PASSWORD
 run_test() {
