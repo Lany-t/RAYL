@@ -16,7 +16,35 @@ RUN pnpm -r build
 FROM workspace AS production-deps
 RUN pnpm --filter @rayl/server... install --prod --frozen-lockfile
 
+FROM golang:1.27.4-trixie AS gosu-build
+WORKDIR /build/gosu
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+RUN set -eu; \
+    test "$(go env GOVERSION)" = go1.27.4; \
+    git init --quiet; \
+    git fetch --quiet --depth 1 https://github.com/tianon/gosu.git refs/tags/1.20; \
+    test "$(git rev-parse 'FETCH_HEAD^{commit}')" = 29b939aa5bd4dc588af765b8248f6e39150d2565; \
+    git checkout --quiet --detach FETCH_HEAD; \
+    go mod download all; \
+    git diff --exit-code -- go.mod go.sum
+RUN --network=none set -eu; \
+    go mod verify; \
+    git diff --exit-code -- go.mod go.sum; \
+    mkdir -p /out; \
+    go build -mod=readonly -trimpath -buildvcs=true -o /out/gosu .; \
+    test "$(go version /out/gosu)" = '/out/gosu: go1.27.4'; \
+    go version -m /out/gosu | grep -Fq 'vcs.revision=29b939aa5bd4dc588af765b8248f6e39150d2565'
+
 FROM postgres:18.7-trixie AS postgres
+ENV GOSU_VERSION=1.20
+COPY --from=gosu-build --chmod=0755 /out/gosu /usr/local/bin/gosu
+RUN set -eu; \
+    version=$(gosu --version); \
+    printf '%s\n' "$version" | grep -q '^1\.20 (go1\.27\.4 '; \
+    postgres_uid=$(id -u postgres); \
+    test "$postgres_uid" -ne 0; \
+    test "$(gosu postgres id -u)" = "$postgres_uid"; \
+    test "$(gosu postgres id -g)" = "$(id -g postgres)"
 # Debian DSA-6657-1 covers both binaries built from the libzstd source package.
 RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade libzstd1 zstd \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
