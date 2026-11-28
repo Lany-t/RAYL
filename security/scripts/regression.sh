@@ -59,6 +59,13 @@ for ((attempt=0; attempt<45; attempt++)); do
   sleep 1
 done
 docker exec "$db" pg_isready -h 127.0.0.1 -U rayl_qa -d rayl_security_qa >/dev/null
+postgres_uid=$(docker exec "$db" id -u postgres)
+process_uid=$(docker exec "$db" awk '$1 == "Uid:" { print $3; exit }' /proc/1/status)
+if [[ ! "$postgres_uid" =~ ^[1-9][0-9]*$ || "$process_uid" != "$postgres_uid" ]]; then
+  printf 'PostgreSQL started with an unexpected effective user.\n' >&2
+  exit 1
+fi
+printf 'PostgreSQL is running as the postgres user.\n'
 export RAYL_TEST_DATABASE_URL="postgresql://rayl_qa:$POSTGRES_PASSWORD@127.0.0.1:$qa_port/rayl_security_qa"
 unset POSTGRES_PASSWORD
 run_test() {
