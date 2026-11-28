@@ -6,18 +6,40 @@ cd "$(git rev-parse --show-toplevel)"
 unset DATABASE_URL PGPASSWORD TELEGRAM_BOT_TOKEN RAYL_TEST_DATABASE_URL RAYL_LIVE_DATABASE_URL
 unset RAYL_LIVE_CADDY RAYL_LIVE_RESTORE_MANIFEST RAYL_TRUSTED_PROXY RAYL_TELEGRAM_APP
 export RAYL_BUYER_NOTIFICATIONS=0
-export RAYL_FFMPEG_PATH
-RAYL_FFMPEG_PATH=$(command -v ffmpeg)
 mkdir -p "${RUNNER_TEMP:-"$PWD/.tmp"}"
 fixture_dir=$(mktemp -d "${RUNNER_TEMP:-"$PWD/.tmp"}/rayl-regression.XXXXXXXX")
-postgres_image="rayl-security-postgres:$(basename "$fixture_dir")"
+tag=$(basename "$fixture_dir")
+postgres_image="rayl-security-postgres:$tag"
+ffmpeg_image="rayl-security-ffmpeg:$tag"
 db=
+ffmpeg_container=
 cleanup() {
-  if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null; fi
-  docker image rm "$postgres_image" >/dev/null 2>&1 || true
+  if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null || true; fi
+  if [[ -n "$ffmpeg_container" ]]; then docker rm -f "$ffmpeg_container" >/dev/null || true; fi
+  docker image rm "$postgres_image" "$ffmpeg_image" >/dev/null 2>&1 || true
   rm -f -- "$fixture_dir/key.pem" "$fixture_dir/cert.pem"
 }
 trap cleanup EXIT
+
+docker build --file infrastructure/Dockerfile --target ffmpeg-runtime -t "$ffmpeg_image" . \
+  > "$fixture_dir/build-ffmpeg.log" 2>&1 || {
+  printf 'FFmpeg image build failed. Review diagnostics privately.\n' >&2
+  exit 1
+}
+
+export TMPDIR="$fixture_dir/media"
+mkdir "$TMPDIR"
+ffmpeg_container=$(docker run -d --network none --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$TMPDIR,target=$TMPDIR" --entrypoint sleep "$ffmpeg_image" infinity)
+export RAYL_TEST_FFMPEG_CONTAINER="$ffmpeg_container"
+export RAYL_FFMPEG_PATH="$fixture_dir/ffmpeg"
+cat > "$RAYL_FFMPEG_PATH" <<'FFMPEG'
+#!/usr/bin/env bash
+exec docker exec -i "$RAYL_TEST_FFMPEG_CONTAINER" /usr/local/bin/ffmpeg "$@"
+FFMPEG
+chmod 700 "$RAYL_FFMPEG_PATH"
+"$RAYL_FFMPEG_PATH" -version > "$fixture_dir/ffmpeg-version.log" 2>&1
+printf 'FFmpeg 9.1 is ready for regression.\n'
 
 docker build --file infrastructure/Dockerfile --target postgres -t "$postgres_image" . \
   > "$fixture_dir/build-postgres.log" 2>&1 || {
