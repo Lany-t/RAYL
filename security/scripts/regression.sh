@@ -10,7 +10,7 @@ export RAYL_FFMPEG_PATH
 RAYL_FFMPEG_PATH=$(command -v ffmpeg)
 mkdir -p "${RUNNER_TEMP:-"$PWD/.tmp"}"
 fixture_dir=$(mktemp -d "${RUNNER_TEMP:-"$PWD/.tmp"}/rayl-regression.XXXXXXXX")
-postgres_image="$(basename "$fixture_dir"):postgres"
+postgres_image="rayl-security-postgres:$(basename "$fixture_dir")"
 db=
 cleanup() {
   if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null; fi
