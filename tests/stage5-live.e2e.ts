@@ -15,9 +15,11 @@ const requestNote = 'DEMO Добавьте снимок маркировки.'
 const approvalNote = 'DEMO Решение по синтетическим материалам.'
 const extraLimits = 'DEMO Тестовое заключение для локальной проверки.'
 const ffmpeg = process.env.RAYL_FFMPEG_PATH
+const fixtureConnection = process.env.RAYL_LIVE_FIXTURE_DATABASE_URL
+const fixtureDatabaseURL = fixtureConnection ?? process.env.RAYL_LIVE_DATABASE_URL!
 
 async function createParticipant(role: 'seller' | 'expert' | 'admin', telegramId: number) {
-  const database = openDatabase(process.env.RAYL_LIVE_DATABASE_URL!)
+  const database = openDatabase(fixtureDatabaseURL)
   try {
     await database.db.transaction(async (tx) => {
       const [user] = await tx.insert(schema.users).values({ telegramId: BigInt(telegramId), displayName: 'DEMO' }).returning()
@@ -280,9 +282,17 @@ test('publishes only the approved revision and its selected derivative over HTTP
       await expect(buyer.getByRole('link', { name: model })).toBeVisible()
       if (process.env.RAYL_LIVE_BACKUP === '1') {
         if (!publicVideo) throw new Error('The restore drill requires RAYL_FFMPEG_PATH')
-        const db = new URL(process.env.RAYL_LIVE_DATABASE_URL!)
-        execFileSync('pg_dump', ['--format=custom', '--no-password', '--file', testInfo.outputPath('publication.dump')], {
-          env: { ...process.env, PGHOST: db.hostname.replace(/^\[|\]$/g, ''), PGPORT: db.port || '5432',
+        const db = new URL(fixtureDatabaseURL)
+        const args = ['--format=custom', '--no-password', '--file', testInfo.outputPath('publication.dump')]
+        if (fixtureConnection) {
+          const target = new URL(db)
+          target.password = ''
+          target.pathname = '/' + encodeURIComponent(decodeURI(db.pathname.slice(1)))
+          args.push('--dbname', target.href)
+        }
+        execFileSync('pg_dump', args, {
+          env: { ...process.env, ...(fixtureConnection ? { PGHOSTADDR: '', PGSERVICE: '' } : {}),
+            PGHOST: db.hostname.replace(/^\[|\]$/g, ''), PGPORT: db.port || '5432',
             PGDATABASE: decodeURIComponent(db.pathname.slice(1)), PGUSER: decodeURIComponent(db.username) || process.env.PGUSER,
             PGPASSWORD: decodeURIComponent(db.password) || process.env.PGPASSWORD },
         })
