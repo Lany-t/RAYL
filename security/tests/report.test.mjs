@@ -101,3 +101,39 @@ test('the job log provides image entries beyond the summary limit', () => {
   assert.ok(!summary.includes('CVE-2000-1079'))
   assert.match(log, /CVE-2000-1079/)
 })
+
+test('Playwright reports keep failed test locations and redact runner and test details', () => {
+  const { summary, log } = render('playwright', {
+    config: { rootDir: resolve(root, 'tests') },
+    errors: [
+      { message: 'Process from config.webServer ' + privateText },
+      { message: 'Timed out waiting 60000ms from config.webServer.' },
+      { message: privateText, location: { file: resolve(root, 'tests/catalog.spec.ts'), line: 3 } },
+    ],
+    suites: [{ suites: [{ specs: [
+      { file: 'catalog.spec.ts', line: 42, title: privateText, tests: [
+        { status: 'unexpected', projectName: 'mobile-375', results: [{
+          status: 'failed', error: { message: privateText },
+          errorLocation: { file: resolve(root, 'tests/catalog.spec.ts'), line: 43 },
+          steps: [{ title: privateText }, { title: privateText, error: { message: privateText } }],
+        }] },
+        { status: 'unexpected', projectName: privateText, results: [{
+          status: 'timedOut', errorLocation: { file: 'telegram.spec.ts', line: 90 }, steps: [{ title: privateText }],
+        }] },
+        { status: 'expected' },
+      ] },
+      { file: 'catalog.spec.ts', line: 44, tests: [{ status: 'expected' }, { status: 'flaky' }] },
+      { file: '../' + privateText, line: 45, tests: [{ status: 'unexpected' }] },
+    ] }] }],
+  })
+  for (const output of [summary, log]) {
+    assert.match(output, /tests\/catalog\.spec\.ts:43` · browser test failed · mobile-375 · failed step 2/)
+    assert.match(output, /tests\/catalog\.spec\.ts:42` · browser test failed · timed out · last recorded step 1/)
+    assert.match(output, /tests\/catalog\.spec\.ts:3` · browser runner error/)
+    assert.match(output, /`path withheld` · browser test failed/)
+    assert.match(output, /Test web server exited during startup/)
+    assert.match(output, /Test web server startup timed out/)
+    assert.doesNotMatch(output, /:44|:45|:90/)
+    assert.ok(!output.includes(privateText))
+  }
+})

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
-import { isAbsolute, relative } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 
 const [kind, filename, label = kind] = process.argv.slice(2)
 const summaryLimit = 75
@@ -74,6 +74,47 @@ function summarizeVitest(report) {
   })
 }
 
+function summarizePlaywright(report) {
+  const knownFile = repositoryFiles()
+  const root = report.config.rootDir
+  const knownPath = file => typeof file === 'string' && knownFile(resolve(root, file))
+  const location = ({ file, line }) => {
+    const path = knownPath(file)
+    const number = lineNumber(line)
+    return '`' + (path || 'path withheld') + (path && number ? ':' + number : '') + '`'
+  }
+
+  function summarizeFailure(spec, test) {
+    const result = test.results?.at(-1)
+    const errorLocation = result?.errorLocation
+    const testPath = knownPath(spec.file)
+    const line = testPath && knownPath(errorLocation?.file) === testPath && lineNumber(errorLocation.line)
+    const browser = /^(?:live-)?mobile-(?:375|430)$/.test(test.projectName) ? ' · ' + test.projectName : ''
+    const timedOut = result?.status === 'timedOut' ? ' · timed out' : ''
+    const steps = result?.steps ?? []
+    const failedStep = steps.findIndex(step => step.error) + 1
+    const step = failedStep ? ' · failed step ' + failedStep : steps.length ? ' · last recorded step ' + steps.length : ''
+    return location({ file: spec.file, line: line || spec.line }) + ' · browser test failed' + browser + timedOut + step
+  }
+
+  function summarizeSuite(suite) {
+    return [
+      ...(suite.specs ?? []).flatMap(spec => spec.tests
+        .filter(test => test.status === 'unexpected')
+        .map(test => summarizeFailure(spec, test))),
+      ...(suite.suites ?? []).flatMap(summarizeSuite),
+    ]
+  }
+
+  const runnerErrors = report.errors.map(error => {
+    const message = typeof error.message === 'string' ? error.message : ''
+    if (/^Timed out waiting \d+ms from config\.webServer\.$/.test(message)) return 'Test web server startup timed out'
+    if (message.startsWith('Process from config.webServer ')) return 'Test web server exited during startup'
+    return error.location ? location(error.location) + ' · browser runner error' : 'Browser runner error'
+  })
+  return [...runnerErrors, ...report.suites.flatMap(summarizeSuite)]
+}
+
 function formatSummary(heading, rows, limit) {
   const unique = [...new Set(rows)]
   const details = unique.slice(0, limit).map(row => '- ' + row)
@@ -81,7 +122,7 @@ function formatSummary(heading, rows, limit) {
   return ['### ' + heading, '', rows.length + ' matching entries', '', ...details, ''].join('\n')
 }
 
-const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest }
+const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest, playwright: summarizePlaywright }
 const heading = field(label, identifier) ?? 'Security diagnostics'
 let summary
 let log
