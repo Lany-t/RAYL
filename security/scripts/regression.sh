@@ -10,17 +10,25 @@ export RAYL_FFMPEG_PATH
 RAYL_FFMPEG_PATH=$(command -v ffmpeg)
 mkdir -p "${RUNNER_TEMP:-"$PWD/.tmp"}"
 fixture_dir=$(mktemp -d "${RUNNER_TEMP:-"$PWD/.tmp"}/rayl-regression.XXXXXXXX")
+postgres_image="rayl-security-postgres:$(basename "$fixture_dir")"
 db=
 cleanup() {
   if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null; fi
+  docker image rm "$postgres_image" >/dev/null 2>&1 || true
   rm -f -- "$fixture_dir/key.pem" "$fixture_dir/cert.pem"
 }
 trap cleanup EXIT
 
+docker build --file infrastructure/Dockerfile --target postgres -t "$postgres_image" . \
+  > "$fixture_dir/build-postgres.log" 2>&1 || {
+  printf 'PostgreSQL image build failed. Review diagnostics privately.\n' >&2
+  exit 1
+}
+
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 db=$(docker run -d -e POSTGRES_PASSWORD -e POSTGRES_USER=rayl_qa -e POSTGRES_DB=rayl_security_qa \
-  -p 127.0.0.1::5432 postgres:18.7-trixie)
+  -p 127.0.0.1::5432 "$postgres_image")
 port=$(docker port "$db" 5432/tcp)
 [[ "$port" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
 qa_port=${BASH_REMATCH[1]}
