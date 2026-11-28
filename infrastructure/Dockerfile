@@ -51,6 +51,70 @@ RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade 
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zstd)" ge '1.5.7+dfsg-1+deb13u1' \
     && rm -rf /var/lib/apt/lists/*
 
+FROM ubuntu:24.04 AS libxml2-patch
+WORKDIR /build/ubuntu
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates xz-utils; \
+    printf '%s\n' \
+      'Types: deb-src' 'URIs: http://security.ubuntu.com/ubuntu' \
+      'Suites: noble-security' 'Components: main' \
+      'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+      'Snapshot: 20260624T000000Z' > /etc/apt/sources.list.d/libxml2.sources; \
+    set -- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/libxml2.sources -o Dir::Etc::sourceparts=-; \
+    apt-get "$@" update; \
+    chown _apt .; \
+    apt-get "$@" source --download-only --only-source 'libxml2=2.9.14+dfsg-1.3ubuntu3.8'; \
+    mkdir -p /out; \
+    tar -xJOf libxml2_2.9.14+dfsg-1.3ubuntu3.8.debian.tar.xz \
+      debian/patches/CVE-2026-6653.patch > /out/CVE-2026-6653.patch; \
+    test -s /out/CVE-2026-6653.patch
+
+FROM debian:trixie-slim AS libxml2-build
+WORKDIR /build/debian
+ENV LIBXML2_DEBIAN_VERSION=2.12.7+dfsg+really2.9.14-2.1+deb13u3
+RUN set -eu; \
+    sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential dpkg-dev patchutils; \
+    apt-get build-dep -y --no-install-recommends "libxml2=$LIBXML2_DEBIAN_VERSION"; \
+    chown _apt .; \
+    apt-get source --download-only --only-source "libxml2=$LIBXML2_DEBIAN_VERSION"; \
+    dpkg-source -x "libxml2_$LIBXML2_DEBIAN_VERSION.dsc" /build/libxml2; \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /build/libxml2
+RUN --network=none --mount=from=libxml2-patch,source=/out,target=/patch,ro set -eu; \
+    filterdiff -p1 -i 'parser.c' -i 'parserInternals.c' -i 'SAX2.c' -i 'entities.c' \
+      -i 'include/libxml/entities.h' -i 'include/libxml/parser.h' \
+      /patch/CVE-2026-6653.patch > debian/patches/rayl-CVE-2026-6653.patch; \
+    printf '%s\n' SAX2.c entities.c include/libxml/entities.h include/libxml/parser.h \
+      parser.c parserInternals.c | LC_ALL=C sort > /tmp/expected-patch-files; \
+    lsdiff --strip=1 debian/patches/rayl-CVE-2026-6653.patch > /tmp/patch-files; \
+    LC_ALL=C sort -u -o /tmp/patch-files /tmp/patch-files; \
+    diff -u /tmp/expected-patch-files /tmp/patch-files; \
+    patch --dry-run --batch --forward --fuzz=0 -p1 < debian/patches/rayl-CVE-2026-6653.patch; \
+    printf '\n%s\n' rayl-CVE-2026-6653.patch >> debian/patches/series; \
+    { printf 'libxml2 (%s+rayl1) trixie; urgency=medium\n\n' "$LIBXML2_DEBIAN_VERSION"; \
+      printf '  * Apply the Canonical fix for CVE-2026-6653 to the Debian source.\n\n'; \
+      printf ' -- RAYL Security <security@rayl.invalid>  Sat, 28 Nov 2026 00:00:00 +0000\n\n'; \
+      cat debian/changelog; \
+    } > debian/changelog.rayl; \
+    mv debian/changelog.rayl debian/changelog; \
+    dpkg-buildpackage -B -us -uc -jauto; \
+    mkdir -p /out; \
+    cp "../libxml2_${LIBXML2_DEBIAN_VERSION}+rayl1_$(dpkg --print-architecture).deb" /out/libxml2.deb
+
+# CI candidate for RAYL-020. Compose builds the postgres target above.
+FROM postgres AS postgres-libxml2-preview
+RUN --network=none --mount=from=libxml2-build,source=/out,target=/pkg,ro set -eu; \
+    installed=$(dpkg-query -W -f='${Version}' libxml2); \
+    test "$(dpkg-deb -f /pkg/libxml2.deb Version)" = "$installed+rayl1"; \
+    dpkg -i /pkg/libxml2.deb; \
+    test "$(dpkg-query -W -f='${Version}' libxml2)" = "$installed+rayl1"; \
+    ldd "$(command -v postgres)" > /tmp/rayl-postgres-libraries; \
+    grep -Eq 'libxml2\.so\.2 => /' /tmp/rayl-postgres-libraries; \
+    rm /tmp/rayl-postgres-libraries
+
 FROM debian:trixie-slim AS ffmpeg-build
 WORKDIR /build
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -21,7 +21,7 @@ run_check() {
         node security/scripts/report.mjs secrets "$reports/gitleaks-${label#secret-}.json" "$label" ||
           printf 'Unable to write the secret scanning summary.\n'
         ;;
-      trivy-server|trivy-web|trivy-postgres)
+      trivy-server|trivy-web|trivy-postgres|trivy-postgres-libxml2-preview)
         node security/scripts/report.mjs images "$reports/$label.json" "$label" ||
           printf 'Unable to write the image scanning summary.\n'
         ;;
@@ -93,9 +93,13 @@ case "${1:-}" in
     run_check trivy-config 10 trivy_scan config --skip-dirs '**/node_modules,**/.git,**/.tmp' --severity HIGH,CRITICAL \
       --exit-code 10 --format json --output /report/trivy-config.json /src
     ;;
-  images)
+  images|postgres-libxml2-preview)
+    targets=(server web postgres)
+    if [[ "$1" == postgres-libxml2-preview ]]; then
+      targets=(postgres-libxml2-preview)
+    fi
     status=0
-    for target in server web postgres; do
+    for target in "${targets[@]}"; do
       image="rayl-security-$target:local"
       if ! docker build --file infrastructure/Dockerfile --target "$target" -t "$image" . \
         > "$reports/build-$target.log" 2>&1; then
@@ -116,7 +120,7 @@ case "${1:-}" in
     exit "$status"
     ;;
   *)
-    printf 'Usage: bash security/scripts/scan.sh {secrets|secrets-history|sast|dependencies|config|images}\n' >&2
+    printf 'Usage: bash security/scripts/scan.sh {secrets|secrets-history|sast|dependencies|config|images|postgres-libxml2-preview}\n' >&2
     exit 2
     ;;
 esac
