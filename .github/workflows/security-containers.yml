@@ -28,3 +28,15 @@ jobs:
         with:
           persist-credentials: false
       - run: bash security/scripts/scan.sh images
+  libxml2-preview:
+    name: PostgreSQL libxml2 preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build and verify the isolated PostgreSQL candidate
+        run: bash security/scripts/postgres-libxml2-preview.sh
+      - name: Scan the candidate image
+        run: bash security/scripts/scan.sh postgres-libxml2-preview
