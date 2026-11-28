@@ -96,14 +96,9 @@ case "${1:-}" in
   images)
     status=0
     for target in server web postgres; do
-      if [[ "$target" == postgres ]]; then
-        image=postgres:18.7-trixie
-        prepare=(docker pull "$image")
-      else
-        image="rayl-security-$target:local"
-        prepare=(docker build --file infrastructure/Dockerfile --target "$target" -t "$image" .)
-      fi
-      if ! "${prepare[@]}" > "$reports/build-$target.log" 2>&1; then
+      image="rayl-security-$target:local"
+      if ! docker build --file infrastructure/Dockerfile --target "$target" -t "$image" . \
+        > "$reports/build-$target.log" 2>&1; then
         printf '%s image preparation failed. Review diagnostics privately.\n' "$target"
         status=2
         continue

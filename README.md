@@ -47,7 +47,7 @@ sh infrastructure/backup.sh --verify
 На отдельном Docker-хосте с теми же исходниками и новым томом запустите только БД. Задайте окружение для этого стенда и путь `RAYL_DUMP` к перенесённому файлу. Миграции при старте API сверятся с журналом из копии.
 
 ```sh
-docker compose -p rayl-restore up -d --wait db &&
+docker compose -p rayl-restore up --build -d --wait db &&
   docker compose -p rayl-restore exec -T db pg_restore -U rayl -d rayl --single-transaction --exit-on-error --no-owner --no-acl < "$RAYL_DUMP" &&
   docker compose -p rayl-restore up --build -d --wait
 ```

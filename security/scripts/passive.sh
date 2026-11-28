@@ -7,7 +7,7 @@ reports_base=${RUNNER_TEMP:-"$PWD/.tmp"}
 mkdir -p "$reports_base"
 reports=$(mktemp -d "$reports_base/rayl-passive.XXXXXXXX")
 tag=$(basename "$reports")
-postgres=postgres:18.7-trixie
+postgres="$tag:postgres"
 zap=docker.io/zaproxy/zap-stable:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
 network=
 db=
@@ -16,11 +16,11 @@ cleanup() {
   if [[ -n "$api" ]]; then docker rm -f -v "$api" >/dev/null || true; fi
   if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null || true; fi
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
-  docker image rm "$tag:api" >/dev/null 2>&1 || true
+  docker image rm "$tag:api" "$postgres" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-docker pull "$postgres" > "$reports/postgres-pull.log" 2>&1
+docker build -f infrastructure/Dockerfile --target postgres -t "$postgres" . > "$reports/build-postgres.log" 2>&1
 docker pull "$zap" > "$reports/zap-pull.log" 2>&1
 docker build -f infrastructure/Dockerfile --target server -t "$tag:api" . > "$reports/build.log" 2>&1
 network=$(docker network create --internal "$tag")

@@ -16,6 +16,13 @@ RUN pnpm -r build
 FROM workspace AS production-deps
 RUN pnpm --filter @rayl/server... install --prod --frozen-lockfile
 
+FROM postgres:18.7-trixie AS postgres
+# Debian DSA-6657-1 covers both binaries built from the libzstd source package.
+RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade libzstd1 zstd \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zstd)" ge '1.5.7+dfsg-1+deb13u1' \
+    && rm -rf /var/lib/apt/lists/*
+
 FROM node:26.13.1-trixie-slim AS server
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libzstd1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
