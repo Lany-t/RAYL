@@ -61,9 +61,10 @@ RUN set -eu; \
       'Suites: noble-security' 'Components: main' \
       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
       'Snapshot: 20260624T000000Z' > /etc/apt/sources.list.d/libxml2.sources; \
-    apt-get update; \
+    set -- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/libxml2.sources -o Dir::Etc::sourceparts=-; \
+    apt-get "$@" update; \
     chown _apt .; \
-    apt-get source --download-only --only-source 'libxml2=2.9.14+dfsg-1.3ubuntu3.8'; \
+    apt-get "$@" source --download-only --only-source 'libxml2=2.9.14+dfsg-1.3ubuntu3.8'; \
     mkdir -p /out; \
     tar -xJOf libxml2_2.9.14+dfsg-1.3ubuntu3.8.debian.tar.xz \
       debian/patches/CVE-2026-6653.patch > /out/CVE-2026-6653.patch; \

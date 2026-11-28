@@ -119,6 +119,9 @@
 - Локально прошли `git diff --check`, разбор девяти YAML, пять тестов отчётности и статическая проверка целей Docker/Compose, изоляции PostgreSQL и команд CI. `pnpm check` остановился при проверке подписи pnpm 12.21.0 из-за недоступности npm registry. Git Bash не запустился из-за ограничения MSYS, поэтому синтаксическая проверка Bash остаётся за Linux.
 - Блокер — Docker недоступен в текущем локальном окружении. Следующая задача после публикации — выполнить `bash security/scripts/postgres-libxml2-preview.sh` и `bash security/scripts/scan.sh postgres-libxml2-preview` на Linux, проверить сборку и отчёт, затем решить вопрос о подключении к полной регрессии. Статус релиза **NO-GO**.
 
+- Кандидат опубликован в черновом [PR #8](https://github.com/Lany-t/RAYL/pull/8) на `57458028d44b992f8a7ec7772c34cd0e42afe7a3`. База сравнения — `security/postgres-gosu` из PR #7 на `c2c278632a686b5ca496ebfeab501af75f0ff97d`. GitHub принял один коммит с шестью ожидаемыми файлами. Следующее действие — проверить результат задания `PostgreSQL libxml2 preview` в [Container images and configuration](https://github.com/Lany-t/RAYL/actions/runs/46169694599).
+- На первом Linux-прогоне проверка Configuration прошла. Сборка preview остановилась до скачивания патча: APT отклонил одновременное чтение обычного и исторического индекса `noble-security` с разными значениями `Snapshot`. В `infrastructure/Dockerfile` команды обновления и скачивания исходника ограничены одним подписанным индексом. Нужен повторный прогон preview. [Сборка](https://github.com/Lany-t/RAYL/actions/runs/46169694599/job/141055077421)
+
 ## Первый проход аудита
 
 Дата: 27 ноября 2026. Этапы 0–11 начаты, итог первого прохода **NO-GO**. Проверяемая версия — рабочее дерево `C:/Dev/RAYL`, ветка `main` без коммитов. `git remote` пуст, `git rev-list --all --count` вернул 0. Проверенный SHA отсутствует. Git-индекс сохранён; исходные файлы уже были незатреканы.
