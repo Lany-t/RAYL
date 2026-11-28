@@ -112,7 +112,14 @@ test('Playwright reports keep failed test locations and redact runner and test d
     ],
     suites: [{ suites: [{ specs: [
       { file: 'catalog.spec.ts', line: 42, title: privateText, tests: [
-        { status: 'unexpected', results: [{ error: { message: privateText } }] },
+        { status: 'unexpected', projectName: 'mobile-375', results: [{
+          status: 'failed', error: { message: privateText },
+          errorLocation: { file: resolve(root, 'tests/catalog.spec.ts'), line: 43 },
+          steps: [{ title: privateText }, { title: privateText, error: { message: privateText } }],
+        }] },
+        { status: 'unexpected', projectName: privateText, results: [{
+          status: 'timedOut', errorLocation: { file: 'telegram.spec.ts', line: 90 }, steps: [{ title: privateText }],
+        }] },
         { status: 'expected' },
       ] },
       { file: 'catalog.spec.ts', line: 44, tests: [{ status: 'expected' }, { status: 'flaky' }] },
@@ -120,12 +127,13 @@ test('Playwright reports keep failed test locations and redact runner and test d
     ] }] }],
   })
   for (const output of [summary, log]) {
-    assert.match(output, /tests\/catalog\.spec\.ts:42` · browser test failed/)
+    assert.match(output, /tests\/catalog\.spec\.ts:43` · browser test failed · mobile-375 · failed step 2/)
+    assert.match(output, /tests\/catalog\.spec\.ts:42` · browser test failed · timed out · last recorded step 1/)
     assert.match(output, /tests\/catalog\.spec\.ts:3` · browser runner error/)
     assert.match(output, /`path withheld` · browser test failed/)
     assert.match(output, /Test web server exited during startup/)
     assert.match(output, /Test web server startup timed out/)
-    assert.doesNotMatch(output, /:44|:45/)
+    assert.doesNotMatch(output, /:44|:45|:90/)
     assert.ok(!output.includes(privateText))
   }
 })

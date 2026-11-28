@@ -77,16 +77,31 @@ function summarizeVitest(report) {
 function summarizePlaywright(report) {
   const knownFile = repositoryFiles()
   const root = report.config.rootDir
+  const knownPath = file => typeof file === 'string' && knownFile(resolve(root, file))
   const location = ({ file, line }) => {
-    const path = typeof file === 'string' && knownFile(resolve(root, file))
+    const path = knownPath(file)
     const number = lineNumber(line)
     return '`' + (path || 'path withheld') + (path && number ? ':' + number : '') + '`'
   }
 
+  function summarizeFailure(spec, test) {
+    const result = test.results?.at(-1)
+    const errorLocation = result?.errorLocation
+    const testPath = knownPath(spec.file)
+    const line = testPath && knownPath(errorLocation?.file) === testPath && lineNumber(errorLocation.line)
+    const browser = /^(?:live-)?mobile-(?:375|430)$/.test(test.projectName) ? ' · ' + test.projectName : ''
+    const timedOut = result?.status === 'timedOut' ? ' · timed out' : ''
+    const steps = result?.steps ?? []
+    const failedStep = steps.findIndex(step => step.error) + 1
+    const step = failedStep ? ' · failed step ' + failedStep : steps.length ? ' · last recorded step ' + steps.length : ''
+    return location({ file: spec.file, line: line || spec.line }) + ' · browser test failed' + browser + timedOut + step
+  }
+
   function summarizeSuite(suite) {
-    const failures = (suite.specs ?? []).filter(spec => spec.tests.some(test => test.status === 'unexpected'))
     return [
-      ...failures.map(spec => location(spec) + ' · browser test failed'),
+      ...(suite.specs ?? []).flatMap(spec => spec.tests
+        .filter(test => test.status === 'unexpected')
+        .map(test => summarizeFailure(spec, test))),
       ...(suite.suites ?? []).flatMap(summarizeSuite),
     ]
   }
