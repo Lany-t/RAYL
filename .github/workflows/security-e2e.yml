@@ -31,8 +31,8 @@ jobs:
         run: node --test security/tests/report.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps msedge
-      - name: Provision FFmpeg and OpenSSL
+      - name: Provision OpenSSL
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg openssl
+          sudo apt-get install -y --no-install-recommends openssl
       - run: bash security/scripts/regression.sh
