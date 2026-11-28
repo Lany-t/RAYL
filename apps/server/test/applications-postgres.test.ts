@@ -40,6 +40,7 @@ describe.skipIf(!url)('applications on PostgreSQL 18', () => {
   let buyer: Awaited<ReturnType<typeof login>>
   let original: Buffer
   let additional: Buffer
+  let photoParsingCalls: number
 
   function send(method: InjectOptions['method'], path: string, headers?: Record<string, string>, payload?: InjectOptions['payload']) {
     return app.inject({ method, url: path, headers, payload })
@@ -73,7 +74,7 @@ describe.skipIf(!url)('applications on PostgreSQL 18', () => {
     return result(send('PUT', sellerPath(application.id), seller.headers, { version: application.version, fields: nextFields }))
   }
 
-  function upload(application: Application, bytes = original, headers = seller.headers) {
+  function upload(application: Application, bytes = original, headers: Record<string, string> = seller.headers) {
     return send('POST', sellerPath(application.id) + '/photos?version=' + application.version,
       { ...headers, 'content-type': 'application/octet-stream' }, bytes)
   }
@@ -118,10 +119,15 @@ describe.skipIf(!url)('applications on PostgreSQL 18', () => {
 
   beforeEach(async () => {
     const { db } = database
+    photoParsingCalls = 0
     app = createApp({
       store: postgresSessionStore(db), botToken, origin, now,
       applicationsOptions: { applications: applicationsStore(db, allowlist, ffmpeg) },
       catalogOptions: { catalog: catalogStore(db, allowlist) },
+    })
+    app.addHook('preParsing', async (request, _reply, payload) => {
+      if (request.method === 'POST' && request.routeOptions.url === '/api/applications/:id/photos') photoParsingCalls++
+      return payload
     })
     seller = await login('seller', 'expert')
     otherSeller = await login('seller')
@@ -559,11 +565,20 @@ describe.skipIf(!url)('applications on PostgreSQL 18', () => {
     expect(audit.map(({ action }) => action).sort()).toEqual(published ? ['publish', 'publish', 'withdraw'] : ['publish', 'withdraw'])
   })
 
+  test('authorizes photo uploads before body parsing', async () => {
+    const draft = await createDraft()
+    expect((await upload(draft, additional, { origin })).statusCode).toBe(401)
+    expect((await upload(draft, additional, buyer.headers)).statusCode).toBe(403)
+    expect((await upload(draft, additional, { origin, cookie: seller.headers.cookie })).statusCode).toBe(403)
+    expect(photoParsingCalls).toBe(0)
+
+    expect((await result(upload(draft, additional))).photos).toHaveLength(1)
+    expect(photoParsingCalls).toBe(1)
+  })
+
   test('validates uploaded photos and does not change the draft after rejected uploads', async () => {
     const draft = await setFields(await createDraft())
     const path = sellerPath(draft.id)
-    expect((await send('POST', path + '/photos?version=' + draft.version,
-      { origin, 'content-type': 'application/octet-stream' }, original)).statusCode).toBe(401)
     expect((await send('POST', path + '/photos?version=' + draft.version,
       { ...seller.headers, 'content-type': 'image/jpeg' }, original)).statusCode).toBe(415)
     expect((await upload(draft, Buffer.alloc(photoLimits.bytes + 1))).statusCode).toBe(413)

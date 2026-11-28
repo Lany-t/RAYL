@@ -3,6 +3,7 @@ import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase, schema } from '@rayl/database'
+import { wantedLimits } from '@rayl/shared'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { createApp } from '../src/app.js'
@@ -387,6 +388,34 @@ describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
     expect(mine.json().items).toHaveLength(1)
   })
 
+  test('admits only one of two wanted requests when a buyer has one slot left', async () => {
+    const buyer = await login()
+    const { db } = database
+    const { auditEvents, wantedRequests } = schema
+    const fields = { title: 'DEMO wanted item', category: 'shoes', brand, size: '42', description: null, budgetKopecks: 120000 }
+    await db.insert(wantedRequests).values(Array.from({ length: wantedLimits.active - 1 }, () => ({
+      ...fields, id: randomUUID(), buyerId: buyer.userId,
+    })))
+
+    const submit = (id: string) => app.inject({
+      method: 'POST', url: '/api/wanted', headers: buyer.headers, payload: { id, ...fields },
+    })
+    const responses = await Promise.all([submit(randomUUID()), submit(randomUUID())])
+    expect(responses.map(({ statusCode }) => statusCode).sort()).toEqual([201, 409])
+    const created = responses.find(({ statusCode }) => statusCode === 201)!.json<{ id: string }>()
+    expect(responses.find(({ statusCode }) => statusCode === 409)!.json()).toEqual({ code: 'preference_limit' })
+
+    const retry = await submit(created.id)
+    expect(retry.statusCode).toBe(201)
+    expect(retry.json()).toEqual(created)
+    const mine = await app.inject({ url: '/api/wanted/mine', headers: buyer.headers })
+    expect(mine.statusCode).toBe(200)
+    expect(mine.json().items).toHaveLength(wantedLimits.active)
+    const submitted = await db.select({ id: auditEvents.objectId }).from(auditEvents)
+      .where(and(eq(auditEvents.actorId, buyer.userId), eq(auditEvents.objectType, 'wanted_request'), eq(auditEvents.action, 'submit')))
+    expect(submitted).toEqual([{ id: created.id }])
+  })
+
   test('moderates wanted requests and accepts only matching published offers from their owners', async () => {
     const buyer = await login()
     const admin = await login()
@@ -429,5 +458,42 @@ describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
     expect((await app.inject({ url })).json()).toEqual({
       comparison: { count: 3, currency: 'RUB', minKopecks: 99050, medianKopecks: 99050, maxKopecks: 99050 },
     })
+  })
+
+  test('rolls back signed activity when the daily counter cannot be updated', async () => {
+    const { db } = database
+    const { listingDailyMetrics } = schema
+    const buyer = await login()
+    const { listingId } = await publish(hiddenSellerId, expertId, 'accessories', 'One size')
+    const [publication] = await db.select({ id: publications.id }).from(publications)
+      .where(eq(publications.listingId, listingId))
+    const key = randomUUID()
+    const activity = () => app.inject({
+      method: 'POST', url: listingUrl(listingId) + '/activity', headers: buyer.headers,
+      payload: { publicationId: publication.id, event: 'view', key },
+    })
+    const events = async () => (await db.execute(sql`SELECT 1 FROM analytics_events
+      WHERE user_id = ${buyer.userId} AND publication_id = ${publication.id} AND event_key = ${key}`)).rows
+    const metrics = () => db.select({ views: sql<string>`${listingDailyMetrics.views}::text` }).from(listingDailyMetrics)
+      .where(eq(listingDailyMetrics.listingId, listingId))
+
+    // Use this fixture's counter to induce a database write failure without changing the schema.
+    const maxViews = '9223372036854775807'
+    await db.insert(listingDailyMetrics).values({
+      listingId, day: sql`(now() at time zone 'UTC')::date`, views: sql`${maxViews}::bigint`,
+    })
+    try {
+      expect((await activity()).statusCode).toBe(500)
+      expect(await events()).toHaveLength(0)
+      expect(await metrics()).toEqual([{ views: maxViews }])
+
+      await db.update(listingDailyMetrics).set({ views: 0 }).where(eq(listingDailyMetrics.listingId, listingId))
+      expect((await activity()).statusCode).toBe(204)
+      expect((await activity()).statusCode).toBe(204)
+      expect(await events()).toHaveLength(1)
+      expect(await metrics()).toEqual([{ views: '1' }])
+    } finally {
+      await db.delete(listingDailyMetrics).where(eq(listingDailyMetrics.listingId, listingId))
+    }
   })
 })
