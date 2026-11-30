@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { openDatabase, schema } from '@rayl/database'
 import { wantedLimits } from '@rayl/shared'
 import { and, eq, sql } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { createApp } from '../src/app.js'
 import { postgresSessionStore } from '../src/auth/postgres-store.js'
 import { catalogStore } from '../src/catalog/store.js'
@@ -23,6 +23,7 @@ const telegramId = () => randomInt(1_000_000_000_000, 100_000_000_000_000)
 describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
   let database: ReturnType<typeof openDatabase>
   let app: ReturnType<typeof createApp>
+  let catalog: ReturnType<typeof catalogStore>
   let notifications: ReturnType<typeof notificationStore>
   let directory: string
   const storedFiles: string[] = []
@@ -35,15 +36,12 @@ describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
   let removed: Awaited<ReturnType<typeof publish>>
   let draftId: string
   let media: Awaited<ReturnType<typeof seedEvidence>>
-  let loginPeer = 0
   const brand = 'Synthetic ' + randomUUID()
 
   async function login(id = telegramId()) {
     const initData = signedData(initialTime / 1000, id)
-    // Each signed-in fixture represents an independent client.
-    const remoteAddress = '2001:db8::' + (++loginPeer).toString(16)
     const response = await app.inject({
-      method: 'POST', url: '/api/auth/telegram', remoteAddress, headers: { origin }, payload: { initData },
+      method: 'POST', url: '/api/auth/telegram', headers: { origin }, payload: { initData },
     })
     expect(response.statusCode).toBe(201)
     return { initData, userId: response.json().user.id as string, headers: {
@@ -140,8 +138,12 @@ describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
     const videoFile = join(directory, second.videoId!)
     await writeFile(videoFile, '0123456789')
     storedFiles.push(videoFile)
-    const catalog = catalogStore(db, new Set(['seller.example.test']))
+    catalog = catalogStore(db, new Set(['seller.example.test']))
     notifications = notificationStore(db, catalog, true)
+  })
+
+  beforeEach(() => {
+    const { db } = database
     app = createApp({
       store: postgresSessionStore(db), botToken, origin, now,
       catalogOptions: { catalog, notifications, wishlists: wishlistStore(db, catalog), publicMediaDir: directory },
@@ -149,8 +151,9 @@ describe.skipIf(!url)('catalog on PostgreSQL 18', () => {
     })
   })
 
+  afterEach(async () => { await app?.close() })
+
   afterAll(async () => {
-    await app?.close()
     if (wantedAdminId) {
       await database.db.delete(schema.userRoles)
         .where(and(eq(schema.userRoles.userId, wantedAdminId), eq(schema.userRoles.role, 'admin')))

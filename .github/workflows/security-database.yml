@@ -26,4 +26,8 @@ jobs:
         with:
           install: false
       - run: pnpm install --frozen-lockfile
+      - name: Provision age from the signed Ubuntu archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age=1.1.1-1build1
       - run: bash security/scripts/database-controls.sh

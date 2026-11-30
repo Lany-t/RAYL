@@ -45,6 +45,7 @@ YAML
 cleanup() {
   docker compose down --volumes --timeout 5 >/dev/null 2>&1 || true
   docker image rm "$RAYL_QA_DB_IMAGE" >/dev/null 2>&1 || true
+  rm -f -- "$fixture_dir/backup-test-key.txt" "$fixture_dir/decrypted.dump"
 }
 trap cleanup EXIT
 
@@ -90,8 +91,11 @@ const app = createApp({
   catalogOptions: { catalog: catalogStore(db, new Set(['example.test'])) },
 })
 try {
-  assert.equal((await app.inject({ method: 'GET', url: '/api/health' })).statusCode, 200)
-  assert.equal((await app.inject({ method: 'GET', url: '/api/listings' })).statusCode, 200)
+  for (const url of ['/api/health', '/api/listings']) {
+    const response = await app.inject({ method: 'GET', url })
+    assert.equal(response.statusCode, 200)
+    assert.equal(response.headers['x-content-type-options'], 'nosniff')
+  }
   const now = new Date()
   const tokenHash = randomBytes(32).toString('hex')
   const session = await store.start({
@@ -119,3 +123,20 @@ status=$(db_sql -U rayl -d rayl -Atc \
   'SELECT succeeded_at IS NOT NULL AND restored_at IS NOT NULL FROM backup_status WHERE singleton')
 [[ "$status" == t ]]
 printf 'A synthetic backup was created by the read-only role and verified by restore.\n'
+
+identity="$fixture_dir/backup-test-key.txt"
+recipient="$fixture_dir/backup-test-recipient.txt"
+ciphertext="$fixture_dir/publication.dump.age"
+run_check encryption-key age-keygen -o "$identity"
+age-keygen -y "$identity" > "$recipient"
+run_check encrypt-backup sh infrastructure/backup-encrypt.sh "${archives[0]}" "$recipient" "$ciphertext"
+before=$(sha256sum < "$ciphertext")
+if sh infrastructure/backup-encrypt.sh "${archives[0]}" "$recipient" "$ciphertext" \
+  > "$fixture_dir/encryption-no-overwrite.log" 2>&1; then
+  printf 'Backup encryption unexpectedly overwrote an existing file.\n' >&2
+  exit 1
+fi
+[[ "$(sha256sum < "$ciphertext")" == "$before" ]]
+run_check decrypt-backup age --decrypt --identity "$identity" --output "$fixture_dir/decrypted.dump" "$ciphertext"
+run_check verify-encrypted-backup cmp "${archives[0]}" "$fixture_dir/decrypted.dump"
+printf 'The synthetic archive was encrypted and restored byte-for-byte without replacing an existing copy.\n'
