@@ -13,12 +13,15 @@ fixture_dir=$(mktemp -d "${RUNNER_TEMP:-"$PWD/.tmp"}/rayl-regression.XXXXXXXX")
 tag=$(basename "$fixture_dir")
 postgres_image="rayl-security-postgres:$tag"
 ffmpeg_image="rayl-security-ffmpeg:$tag"
+web_image="rayl-security-web:$tag"
 db=
 ffmpeg_container=
+web_container=
 cleanup() {
   if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null || true; fi
   if [[ -n "$ffmpeg_container" ]]; then docker rm -f "$ffmpeg_container" >/dev/null || true; fi
-  docker image rm "$postgres_image" "$ffmpeg_image" >/dev/null 2>&1 || true
+  if [[ -n "$web_container" ]]; then docker rm -v "$web_container" >/dev/null || true; fi
+  docker image rm "$postgres_image" "$ffmpeg_image" "$web_image" >/dev/null 2>&1 || true
   rm -f -- "$fixture_dir/key.pem" "$fixture_dir/cert.pem"
 }
 trap cleanup EXIT
@@ -118,4 +121,8 @@ export RAYL_LIVE_DATABASE_URL="postgresql://rayl_runtime:$RAYL_RUNTIME_DB_PASSWO
 export RAYL_LIVE_FIXTURE_DATABASE_URL="$RAYL_TEST_DATABASE_URL"
 unset RAYL_RUNTIME_DB_PASSWORD RAYL_BACKUP_DB_PASSWORD RAYL_TEST_DATABASE_URL
 export RAYL_LIVE_TLS_KEY="$fixture_dir/key.pem" RAYL_LIVE_TLS_CERT="$fixture_dir/cert.pem"
-run_playwright live-https-regression pnpm test:e2e:live
+run_test build-web docker build --file infrastructure/Dockerfile --target web -t "$web_image" .
+web_container=$(docker create --network none "$web_image")
+run_test extract-caddy docker cp "$web_container:/usr/bin/caddy" "$fixture_dir/caddy"
+run_test caddy-version "$fixture_dir/caddy" version
+PATH="$fixture_dir:$PATH" RAYL_LIVE_CADDY=1 run_playwright live-https-regression pnpm test:e2e:live

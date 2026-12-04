@@ -114,10 +114,44 @@ COPY --from=build /app/database/migrations database/migrations
 USER node
 CMD ["node", "apps/server/dist/main.js"]
 
+# CI candidate until the dependency fixes in Caddy #8368 reach a stable tag.
+FROM golang:1.27.4-trixie AS caddy-build
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /build/caddy
+RUN set -eu; \
+    source='https://github.com/caddyserver/caddy.git'; \
+    release='0d98caea58f794f88e709b1bef2880996a471bca'; \
+    patch='31f9f0cb99491fdd1a27f82793b78d216c5b2a76'; \
+    git init -q; \
+    git fetch --no-tags --depth=1 "$source" refs/tags/v2.11.9; \
+    test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$release"; \
+    git checkout -q --detach "$release"; \
+    git fetch --no-tags --depth=2 "$source" "$patch"; \
+    test "$(git rev-parse FETCH_HEAD)" = "$patch"; \
+    git diff "$patch^" "$patch" -- go.mod go.sum > /tmp/caddy-upstream.diff; \
+    sed '/^ [[:blank:]]*github\.com\/quic-go\/webtransport-go v0\.13\.0$/d' \
+      /tmp/caddy-upstream.diff > /tmp/caddy-stable.diff; \
+    git apply --recount --index /tmp/caddy-stable.diff; \
+    printf '%s\n' \
+      '890faf10e459a0017f49e94c1ad76469d007fbb06499db331aa148329e4c387c  go.mod' \
+      '4a6f98364285e9ef58b8d73f4a87248e5cc5c654ade782c297d74627e45a4d46  go.sum' | sha256sum --check; \
+    test "$(git diff --cached --name-only | xargs)" = 'go.mod go.sum'; \
+    go mod download all
+RUN --network=none set -eu; \
+    go mod verify; \
+    git diff --exit-code -- go.mod go.sum; \
+    mkdir -p /out; \
+    go build -mod=readonly -trimpath -buildvcs=true -o /out/caddy ./cmd/caddy; \
+    go version -m /out/caddy > /tmp/caddy-modules; \
+    grep -Eq 'dep[[:space:]]+golang.org/x/net[[:space:]]+v0\.62\.0[[:space:]]' /tmp/caddy-modules; \
+    grep -Eq 'dep[[:space:]]+github.com/go-jose/go-jose/v4[[:space:]]+v4\.1\.9[[:space:]]' /tmp/caddy-modules; \
+    if grep -Fq 'github.com/go-jose/go-jose/v3' /tmp/caddy-modules; then exit 1; fi
+
 FROM caddy:2.11.9-alpine AS web
 # Fixed package floors for the image's Alpine 3.24 repository.
 RUN apk add --no-cache --upgrade \
       'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
+COPY --from=caddy-build --chmod=0755 /out/caddy /usr/bin/caddy
 COPY infrastructure/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/apps/miniapp/dist /srv
