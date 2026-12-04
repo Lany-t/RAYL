@@ -122,8 +122,8 @@ RUN set -eu; \
     release='0d98caea58f794f88e709b1bef2880996a471bca'; \
     patch='31f9f0cb99491fdd1a27f82793b78d216c5b2a76'; \
     git init -q; \
-    git fetch --no-tags --depth=1 "$source" refs/tags/v2.11.9; \
-    test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$release"; \
+    git fetch --no-tags --depth=1 "$source" refs/tags/v2.11.9:refs/tags/v2.11.9; \
+    test "$(git rev-parse 'refs/tags/v2.11.9^{commit}')" = "$release"; \
     git checkout -q --detach "$release"; \
     git fetch --no-tags --depth=2 "$source" "$patch"; \
     test "$(git rev-parse FETCH_HEAD)" = "$patch"; \
@@ -143,6 +143,7 @@ RUN --network=none set -eu; \
     mkdir -p /out; \
     go build -mod=readonly -trimpath -buildvcs=true -o /out/caddy ./cmd/caddy; \
     go version -m /out/caddy > /tmp/caddy-modules; \
+    grep -Eq 'mod[[:space:]]+github\.com/caddyserver/caddy/v2[[:space:]]+v2\.11\.9(\+dirty)?([[:space:]]|$)' /tmp/caddy-modules; \
     grep -Eq 'dep[[:space:]]+golang.org/x/net[[:space:]]+v0\.62\.0[[:space:]]' /tmp/caddy-modules; \
     grep -Eq 'dep[[:space:]]+github.com/go-jose/go-jose/v4[[:space:]]+v4\.1\.9[[:space:]]' /tmp/caddy-modules; \
     if grep -Fq 'github.com/go-jose/go-jose/v3' /tmp/caddy-modules; then exit 1; fi
