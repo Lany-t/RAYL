@@ -5,10 +5,10 @@ import {
   applicationSchema, applicationsSchema, listingDetailSchema, photoChecklist, photoLimits, sessionSchema,
 } from '@rayl/shared'
 import type { Application, DraftFields, ReviewDecision, UserRole } from '@rayl/shared'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, DrizzleQueryError, eq, inArray, sql } from 'drizzle-orm'
 import type { InjectOptions } from 'fastify'
 import sharp from 'sharp'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.js'
 import { applicationsStore } from '../src/applications/store.js'
 import { postgresSessionStore } from '../src/auth/postgres-store.js'
@@ -29,6 +29,31 @@ const sellerPath = (id: string) => '/api/applications/' + id
 const reviewPath = (revisionId: string) => '/api/reviews/' + revisionId
 const publicPath = (id: string) => '/api/listings/' + id
 const photoPath = (path: string, assetId: string) => path + '/photos/' + assetId
+
+test('retries an application snapshot once after a serialization failure', async () => {
+  const database = openDatabase('postgresql://127.0.0.1/rayl_unused')
+  const transaction = vi.spyOn(database.db, 'transaction')
+  const failure = new DrizzleQueryError('read application snapshot', [],
+    Object.assign(new Error('Synthetic serialization failure'), { code: '40001' }))
+  const media = Buffer.from('DEMO photo')
+  transaction.mockRejectedValueOnce(failure).mockResolvedValueOnce(media).mockRejectedValue(failure)
+
+  try {
+    const applications = applicationsStore(database.db, allowlist)
+    const read = () => applications.sellerMedia(randomUUID(), randomUUID(), randomUUID(), 'photo')
+    await expect(read()).resolves.toBe(media)
+    expect(transaction).toHaveBeenCalledTimes(2)
+    await expect(read()).rejects.toBe(failure)
+    expect(transaction).toHaveBeenCalledTimes(4)
+
+    const otherFailure = new Error('Synthetic database failure')
+    transaction.mockRejectedValueOnce(otherFailure)
+    await expect(read()).rejects.toBe(otherFailure)
+    expect(transaction).toHaveBeenCalledTimes(5)
+  } finally {
+    await database.close()
+  }
+})
 
 describe.skipIf(!url)('applications on PostgreSQL 18', () => {
   let database: ReturnType<typeof openDatabase>
@@ -235,6 +260,34 @@ describe.skipIf(!url)('applications on PostgreSQL 18', () => {
     expect((await send('POST', '/api/applications', otherSeller.headers, { id })).statusCode).toBe(404)
     expect((await send('GET', publicPath(id))).statusCode).toBe(404)
     expect((await result(send('GET', sellerPath(id), seller.headers))).version).toBe(draft.version)
+  })
+
+  test('requires the current seller or expert role for protected application reads', async () => {
+    const assigned = await result(claim(await submittedDraft()))
+    const assetId = assigned.photos[0].id
+    const applications = applicationsStore(database.db, allowlist, ffmpeg)
+    const cases = [{
+      userId: seller.id, role: 'seller', reads: [
+        () => applications.sellerProfile(seller.id),
+        () => applications.sellerList(seller.id),
+        () => applications.sellerDetail(assigned.id, seller.id),
+        () => applications.sellerMedia(assigned.id, assetId, seller.id, 'photo'),
+      ],
+    }, {
+      userId: expert.id, role: 'expert', reads: [
+        () => applications.expertList(expert.id),
+        () => applications.expertDetail(assigned.revisionId, expert.id),
+        () => applications.expertMedia(assigned.revisionId, assetId, expert.id, 'photo'),
+      ],
+    }] as const
+
+    for (const { userId, role, reads } of cases) {
+      await Promise.all(reads.map((read) => expect(read()).resolves.toBeDefined()))
+      await database.db.delete(schema.userRoles).where(and(eq(schema.userRoles.userId, userId), eq(schema.userRoles.role, role)))
+      await Promise.all(reads.map((read) => expect(read()).rejects.toMatchObject({ status: 403, code: 'forbidden' })))
+      await database.db.insert(schema.userRoles).values({ userId, role })
+      await Promise.all(reads.map((read) => expect(read()).resolves.toBeDefined()))
+    }
   })
 
   test('duplicates seller data into a fresh draft and archives a sold listing atomically', async () => {

@@ -2,7 +2,7 @@ import { schema } from '@rayl/database'
 import type { Database, DatabaseTransaction } from '@rayl/database'
 import { photoChecklist, photoLimits, videoReviewLimitations } from '@rayl/shared'
 import type { Application, ApplicationStatus, DraftFields, ReviewDecision, SellerProfileEdit } from '@rayl/shared'
-import { and, desc, eq, exists, isNull, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, desc, DrizzleQueryError, eq, exists, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { lockCurrentRole } from '../auth/roles.js'
 import { allowedSellerLink } from '../catalog/store.js'
 import { ApiError } from '../errors.js'
@@ -19,7 +19,8 @@ const { auditEvents, checkMedia, checks, listingRevisions, listings, listingStat
 type Transaction = DatabaseTransaction
 type Actor = { id: string; requestId: string }
 type Revision = RevisionRow['revision']
-const reading = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const
+// PostgreSQL requires read-write transactions for the role row locks.
+const consistentRead = { isolationLevel: 'repeatable read', accessMode: 'read write' } as const
 const currentRevision = eq(listingRevisions.id, listings.workingRevisionId)
 const invalidTransition = () => new ApiError(409, 'invalid_transition')
 const notFound = () => new ApiError(404, 'not_found')
@@ -47,10 +48,27 @@ export function applicationsStore(db: Database, sellerHosts: ReadonlySet<string>
   const owned = (id: string, ownerId: string) => and(eq(listings.id, id), eq(listings.ownerId, ownerId), currentRevision)!
   const expertTarget = (id: string, expertId: string) =>
     and(eq(listingRevisions.id, id), ne(listings.ownerId, expertId))!
-  const assigned = (expertId: string) => exists(
-    db.select({ id: checks.id }).from(checks)
+  const assigned = (tx: Transaction, expertId: string) => exists(
+    tx.select({ id: checks.id }).from(checks)
       .where(and(isNull(checks.releasedAt), eq(checks.revisionId, listingRevisions.id), eq(checks.expertId, expertId))),
   )
+
+  function readWithRole<T>(
+    userId: string, role: 'seller' | 'expert', read: (tx: Transaction) => Promise<T>, config?: typeof consistentRead,
+  ) {
+    const run = () => db.transaction(async (tx) => {
+      await lockCurrentRole(tx, userId, role)
+      return read(tx)
+    }, config)
+    if (!config) return run()
+
+    return run().catch((error: unknown) => {
+      const cause = error instanceof DrizzleQueryError ? error.cause : error
+      if (!(cause instanceof Error && 'code' in cause && cause.code === '40001')) throw error
+      // A concurrent update can invalidate the snapshot while the role rows are being locked.
+      return run()
+    })
+  }
 
   async function ownerMutation(
     id: string, version: number, actor: Actor, change: (tx: Transaction, row: RevisionRow) => Promise<void>,
@@ -120,13 +138,15 @@ export function applicationsStore(db: Database, sellerHosts: ReadonlySet<string>
   }
 
   return {
-    async sellerProfile(ownerId: string) {
-      const [profile] = await db.select({
-        displayName: sql<string>`coalesce(${users.publicDisplayName}, ${users.displayName})`,
-        publicNickname: users.publicNickname,
-      }).from(users).where(eq(users.id, ownerId))
-      if (!profile) throw notFound()
-      return profile
+    sellerProfile(ownerId: string) {
+      return readWithRole(ownerId, 'seller', async (tx) => {
+        const [profile] = await tx.select({
+          displayName: sql<string>`coalesce(${users.publicDisplayName}, ${users.displayName})`,
+          publicNickname: users.publicNickname,
+        }).from(users).where(eq(users.id, ownerId))
+        if (!profile) throw notFound()
+        return profile
+      })
     },
     updateSellerProfile(ownerId: string, profile: SellerProfileEdit) {
       return db.transaction(async (tx) => {
@@ -136,16 +156,19 @@ export function applicationsStore(db: Database, sellerHosts: ReadonlySet<string>
         return profile
       })
     },
-    async sellerList(ownerId: string) {
-      const rows = await revisionRows(db).where(and(eq(listings.ownerId, ownerId), currentRevision))
-        .orderBy(desc(listingRevisions.updatedAt), desc(listingRevisions.id))
-      return { items: rows.map(summary) }
+    sellerList(ownerId: string) {
+      return readWithRole(ownerId, 'seller', async (tx) => {
+        const rows = await revisionRows(tx).where(and(eq(listings.ownerId, ownerId), currentRevision))
+          .orderBy(desc(listingRevisions.updatedAt), desc(listingRevisions.id))
+        return { items: rows.map(summary) }
+      })
     },
-    async sellerDetail(id: string, ownerId: string) {
-      return db.transaction(async (tx) => detail(tx, await findRevision(tx, owned(id, ownerId)), hosts), reading)
+    sellerDetail(id: string, ownerId: string) {
+      return readWithRole(ownerId, 'seller', async (tx) => detail(tx, await findRevision(tx, owned(id, ownerId)), hosts), consistentRead)
     },
-    async sellerMedia(id: string, assetId: string, ownerId: string, purpose: MediaPurpose) {
-      return db.transaction(async (tx) => privateMedia(tx, await findRevision(tx, owned(id, ownerId)), assetId, purpose), reading)
+    sellerMedia(id: string, assetId: string, ownerId: string, purpose: MediaPurpose) {
+      return readWithRole(ownerId, 'seller', async (tx) =>
+        privateMedia(tx, await findRevision(tx, owned(id, ownerId)), assetId, purpose), consistentRead)
     },
     async create(id: string, actor: Actor) {
       return db.transaction(async (tx) => {
@@ -268,27 +291,30 @@ export function applicationsStore(db: Database, sellerHosts: ReadonlySet<string>
         if (!await withdrawActive(tx, actor, id, new Date())) throw invalidTransition()
       })
     },
-    async expertList(expertId: string) {
-      const existingCheck = db.select({ id: checks.id }).from(checks).where(and(eq(checks.revisionId, listingRevisions.id), isNull(checks.releasedAt)))
-      const rows = await revisionRows(db).where(and(ne(listings.ownerId, expertId), or(
-        and(eq(listingRevisions.status, 'submitted'), currentRevision, notExists(existingCheck)), assigned(expertId),
-      ))).orderBy(sql`CASE ${listingRevisions.status} WHEN 'in_review' THEN 0 WHEN 'submitted' THEN 1 ELSE 2 END`,
-        desc(listingRevisions.updatedAt), desc(listingRevisions.id))
-      return { items: rows.map(summary) }
+    expertList(expertId: string) {
+      return readWithRole(expertId, 'expert', async (tx) => {
+        const existingCheck = tx.select({ id: checks.id }).from(checks)
+          .where(and(eq(checks.revisionId, listingRevisions.id), isNull(checks.releasedAt)))
+        const rows = await revisionRows(tx).where(and(ne(listings.ownerId, expertId), or(
+          and(eq(listingRevisions.status, 'submitted'), currentRevision, notExists(existingCheck)), assigned(tx, expertId),
+        ))).orderBy(sql`CASE ${listingRevisions.status} WHEN 'in_review' THEN 0 WHEN 'submitted' THEN 1 ELSE 2 END`,
+          desc(listingRevisions.updatedAt), desc(listingRevisions.id))
+        return { items: rows.map(summary) }
+      })
     },
-    async expertDetail(id: string, expertId: string) {
-      return db.transaction(async (tx) => {
+    expertDetail(id: string, expertId: string) {
+      return readWithRole(expertId, 'expert', async (tx) => {
         const [check] = await revisionCheck(tx, id, expertId)
         if (!check) throw notFound()
         return detail(tx, await findRevision(tx, expertTarget(id, expertId)), [], expertId)
-      }, reading)
+      }, consistentRead)
     },
-    async expertMedia(id: string, assetId: string, expertId: string, purpose: MediaPurpose) {
-      return db.transaction(async (tx) => {
+    expertMedia(id: string, assetId: string, expertId: string, purpose: MediaPurpose) {
+      return readWithRole(expertId, 'expert', async (tx) => {
         const [check] = await revisionCheck(tx, id, expertId)
         if (!check) throw notFound()
         return privateMedia(tx, await findRevision(tx, expertTarget(id, expertId)), assetId, purpose)
-      }, reading)
+      }, consistentRead)
     },
     claim(id: string, version: number, actor: Actor) {
       return expertMutation(id, version, actor, async (tx, row) => {
