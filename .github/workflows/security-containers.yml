@@ -27,4 +27,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Verify the upstream Caddy dependency backport
+        run: docker build --progress=plain --file infrastructure/Dockerfile --target caddy-build .
       - run: bash security/scripts/scan.sh images
