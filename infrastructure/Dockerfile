@@ -1,4 +1,4 @@
-FROM node:26.13.1-trixie-slim AS workspace
+FROM node:26.14.0-trixie-slim AS workspace
 WORKDIR /app
 RUN npm install --prefix /opt/tooling --no-audit --no-fund pnpm@12.21.0
 ENV PATH="/opt/tooling/node_modules/.bin:${PATH}"
@@ -51,7 +51,7 @@ RUN set -eu; \
     install -m 0755 ffmpeg /out/ffmpeg; \
     install -m 0644 COPYING.GPLv2 /out/source/COPYING.GPLv2
 
-FROM node:26.13.1-trixie-slim AS ffmpeg-runtime
+FROM node:26.14.0-trixie-slim AS ffmpeg-runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libdav1d7 libx264-164 libzstd1 zlib1g \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
     && rm -rf /usr/local/lib/node_modules/npm \
