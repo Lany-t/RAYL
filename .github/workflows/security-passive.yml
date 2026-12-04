@@ -3,6 +3,7 @@ name: Security passive HTTP review
 on:
   pull_request:
     paths:
+      - infrastructure/Dockerfile
       - .github/workflows/security-passive.yml
       - security/configs/zap-passive.yaml
       - security/scripts/passive.sh
