@@ -57,14 +57,18 @@ docker exec "$source_db" pg_dump -U postgres -d rayl -Fc > "$fixture_dir/fixture
 docker exec -i "$target_db" pg_restore -U postgres -d rayl --exit-on-error --single-transaction \
   < "$fixture_dir/fixture.dump"
 
-docker exec -i "$target_db" psql -X -U postgres -d rayl -v ON_ERROR_STOP=1 -At <<'SQL' |
-    grep -Fxq '2|обувь|sample|t'
+restored_catalog=$(docker exec -i "$target_db" psql -X -U postgres -d rayl -v ON_ERROR_STOP=1 -At <<'SQL'
 SELECT count(*),
        max(lower(name)) FILTER (WHERE id = 1),
        max((xpath('/catalog/item/text()', details))[1]::text) FILTER (WHERE id = 1),
        to_regclass('public.qa_catalog_lower_name') IS NOT NULL
 FROM qa_catalog;
 SQL
+)
+if [[ "$restored_catalog" != '2|обувь|sample|t' ]]; then
+  printf 'The restored catalog rows, Unicode fold, XML, or index did not match the fixture.\n' >&2
+  exit 1
+fi
 docker exec "$target_db" psql -X -U postgres -d rayl -v ON_ERROR_STOP=1 -Atc \
   "INSERT INTO qa_catalog (name, details) VALUES ('QA', '<catalog/>') RETURNING id" |
     grep -Fxq '3'
