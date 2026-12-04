@@ -133,8 +133,8 @@ RUN set -eu; \
       /tmp/caddy-upstream.diff > /tmp/caddy-stable.diff; \
     git apply --recount --index /tmp/caddy-stable.diff; \
     printf '%s\n' \
-      '890faf10e459a0017f49e94c1ad76469d007fbb06499db331aa148329e4c387c  go.mod' \
-      '4a6f98364285e9ef58b8d73f4a87248e5cc5c654ade782c297d74627e45a4d46  go.sum' | sha256sum --check; \
+      '306ac4222c04587da0595118b2e8703ffae1b3952e7cd171b8be624768b26b16  go.mod' \
+      '6163e6551397a4e890b0c9dcd4cbde34e8a4e67faed6501c12c6e70cc20d524b  go.sum' | sha256sum --check; \
     test "$(git diff --cached --name-only | xargs)" = 'go.mod go.sum'; \
     go mod download all
 RUN --network=none set -eu; \
