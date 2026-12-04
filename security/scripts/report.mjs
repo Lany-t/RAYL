@@ -53,6 +53,34 @@ function summarizeImages(report) {
     }))
 }
 
+function summarizeZap(report) {
+  if (!Array.isArray(report?.site)) throw new Error('Expected ZAP sites')
+
+  const risks = ['Informational', 'Low', 'Medium', 'High']
+  const counts = risks.map(() => 0)
+  const rules = risks.map(() => new Map())
+  for (const site of report.site) {
+    if (!Array.isArray(site?.alerts)) throw new Error('Expected ZAP alerts')
+    for (const alert of site.alerts) {
+      const riskCode = field(alert?.riskcode, /^[0-3]$/)
+      const ruleId = field(alert?.pluginid, /^[1-9][0-9]{0,5}$/)
+      if (riskCode === undefined || !ruleId || !Array.isArray(alert.instances)) {
+        throw new Error('Expected ZAP alert metadata')
+      }
+      const risk = Number(riskCode)
+      const instances = alert.instances.length
+      counts[risk] += instances
+      rules[risk].set(ruleId, (rules[risk].get(ruleId) ?? 0) + instances)
+    }
+  }
+
+  return {
+    overview: 'Alert instances by severity · ' + risks.map((name, risk) => name + ' ' + counts[risk]).reverse().join(' · '),
+    rows: risks.flatMap((name, risk) => Array.from(rules[risk], ([id, count]) =>
+      name + ' · ZAP rule `' + id + '` · ' + count + (count === 1 ? ' instance' : ' instances'))).reverse(),
+  }
+}
+
 function failedAssertion(test, file) {
   const messages = (test.failureMessages ?? []).filter(message => typeof message === 'string')
   const assertion = messages.join('\n').replaceAll('\\', '/')
@@ -115,11 +143,11 @@ function summarizePlaywright(report) {
   return [...runnerErrors, ...report.suites.flatMap(summarizeSuite)]
 }
 
-function formatSummary(heading, rows, limit) {
+function formatSummary(heading, rows, limit, overview = rows.length + ' matching entries') {
   const unique = [...new Set(rows)]
   const details = unique.slice(0, limit).map(row => '- ' + row)
   if (unique.length > limit) details.push('- ' + (unique.length - limit) + ' additional entries')
-  return ['### ' + heading, '', rows.length + ' matching entries', '', ...details, ''].join('\n')
+  return ['### ' + heading, '', overview, '', ...details, ''].join('\n')
 }
 
 const summarize = { secrets: summarizeSecrets, images: summarizeImages, vitest: summarizeVitest, playwright: summarizePlaywright }
@@ -128,12 +156,13 @@ let summary
 let log
 try {
   const report = JSON.parse(readFileSync(filename, 'utf8'))
-  const rows = summarize[kind](report)
-  summary = formatSummary(heading, rows, summaryLimit)
-  log = formatSummary(heading, rows, logLimit)
+  const { rows, overview } = kind === 'zap' ? summarizeZap(report) : { rows: summarize[kind](report) }
+  summary = formatSummary(heading, rows, summaryLimit, overview)
+  log = formatSummary(heading, rows, logLimit, overview)
 } catch {
   summary = '### ' + heading + '\n\nStructured report unavailable. Review the diagnostics in a trusted local run.\n'
   log = summary
+  if (kind === 'zap') process.exitCode = 1
 }
 
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n')

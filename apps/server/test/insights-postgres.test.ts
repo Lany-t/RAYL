@@ -15,13 +15,18 @@ const origin = 'https://rayl.test'
 const telegramId = () => randomInt(1_000_000_000,2_000_000_000_000)
 const token = 'm_abcdefghABCDEFGH'
 
-test('campaign parameter participates in Telegram signature, catalog contact strings are omitted', () => {
+test('campaign parameter participates in Telegram signature', () => {
   const now = new Date()
   const signed = signedData(Math.floor(+now/1000),telegramId(),undefined,token)
   expect(telegramVerifier(botToken)(signed,now)?.startParam).toBe(token)
   expect(telegramVerifier(botToken)(signed.replace(token,'m_0000000000000000'),now)).toBeNull()
-  expect(searchDetails({ page:1,limit:20,q:'buyer@example.test',brand:'  СТОУН   Айленд ',size:'+7 999 555 2211' },true))
-    .toEqual({ brand:'стоун айленд',empty:true })
+})
+
+test('records the presence of a search and retains valid filters without the search text', () => {
+  expect(searchDetails({ page:1,limit:20,q:'synthetic search phrase',brand:'  СТОУН   Айленд ',size:'+7 999 555 2211' },true))
+    .toEqual({ searched:true,brand:'стоун айленд',empty:true })
+  expect(searchDetails({ page:1,limit:20,category:'shoes',size:'42' },false))
+    .toEqual({ category:'shoes',size:'42',empty:false })
 })
 
 describe.skipIf(!url)('internal analytics and marketing on PostgreSQL', () => {
@@ -52,7 +57,7 @@ describe.skipIf(!url)('internal analytics and marketing on PostgreSQL', () => {
         VALUES(${source.id},'Signed acquisition',${token},'Campaign fixture',${day(0)},9000) RETURNING id`)).rows
       await recordLaunch(tx,a.id,true,time,token)
       await recordLaunch(tx,b.id,false,time,token)
-      await recordEvent(tx,a.id,{kind:'catalog',time:at(0,1),details:{q:'jacket',brand:'fixture',empty:true}})
+      await recordEvent(tx,a.id,{kind:'catalog',time:at(0,1),details:{searched:true,brand:'fixture',empty:true}})
       await recordEvent(tx,b.id,{kind:'outbound',listingId:listing.id,time:at(0,2)})
       const key=randomUUID()
       expect(await recordEvent(tx,a.id,{kind:'view',listingId:listing.id,time:at(0,3),key})).toBe(true)
@@ -80,10 +85,46 @@ describe.skipIf(!url)('internal analytics and marketing on PostgreSQL', () => {
       expect(report.funnel).toEqual({opened:2,browsed:2,viewed:1,saved:1,clicked:1})
       expect(report.retention).toEqual([1,7,30].map((day) => ({day,eligible:1,returned:1})))
       expect(report.ranks.unmetBrands).toContainEqual({label:'fixture',n:1})
-      expect(report.ranks.queries).not.toContainEqual({label:'jacket',n:1})
       const campaign=(await marketing(tx,'https://t.me/example_bot/app')).campaigns.find((entry) => entry.id===c.id)
       expect(campaign).toMatchObject({views:2,outbound:1,acquired:1,active:1,eligible:1,returned:1,
         repeatVisitors:1,cac:9000,cpc:9000,link:'https://t.me/example_bot/app?startapp='+token})
+      throw rollback
+    })).rejects.toBe(rollback)
+  })
+
+  test('counts legacy and new searches without reporting their text', async () => {
+    const rollback = new Error('roll back search fixtures')
+    await expect(database.db.transaction(async (tx) => {
+      const time = new Date(Date.now() - 40 * dayMs)
+      time.setUTCHours(12, 0, 0, 0)
+      const day = time.toISOString().slice(0, 10)
+      const baseline = await analytics(tx, day, day)
+      const accounts = await tx.insert(schema.users).values(Array.from({ length: 4 }, () => ({
+        telegramId: BigInt(telegramId()), displayName: 'Synthetic search fixture',
+      }))).returning({ id: schema.users.id })
+      const legacyText = 'synthetic legacy search phrase'
+      for (const { id } of accounts.slice(0, 3)) {
+        const details = JSON.stringify({ q: legacyText, brand: 'synthetic filter', empty: true })
+        await tx.execute(sql`INSERT INTO analytics_events (user_id, kind, occurred_at, details)
+          VALUES (${id}, 'catalog', ${time.toISOString()}, ${details}::jsonb)`)
+      }
+      const buyer = accounts[3]
+      const text = 'synthetic new search phrase'
+      const query = { page: 1, limit: 20, q: text, brand: 'synthetic filter', category: 'shoes' as const }
+      expect(await recordEvent(tx, buyer.id, { kind: 'catalog', time, details: searchDetails(query, false) })).toBe(true)
+      expect(await recordEvent(tx, buyer.id, { kind: 'catalog', time, details: searchDetails({ ...query, q: 'another phrase' }, false) })).toBe(false)
+      const stored = (await tx.execute(sql`SELECT details FROM analytics_events WHERE user_id = ${buyer.id}`)).rows
+      expect(stored).toEqual([{ details: { searched: true, brand: 'synthetic filter', category: 'shoes', empty: false } }])
+
+      const report = await analytics(tx, day, day)
+      expect(report.catalog.searches - baseline.catalog.searches).toBe(4)
+      expect(report.catalog.emptySearches - baseline.catalog.emptySearches).toBe(3)
+      expect(report.ranks.unmetBrands).toContainEqual({ label: 'synthetic filter', n: 3 })
+      expect(report.ranks.filters).toContainEqual({ label: 'Категория', n: 1 + (baseline.ranks.filters.find(({ label }) => label === 'Категория')?.n ?? 0) })
+      expect(report.ranks.queries).toEqual([])
+      expect(report.ranks.emptyQueries).toEqual([])
+      expect(JSON.stringify(report)).not.toContain(legacyText)
+      expect(JSON.stringify(report)).not.toContain(text)
       throw rollback
     })).rejects.toBe(rollback)
   })

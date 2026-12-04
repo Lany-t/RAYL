@@ -220,6 +220,39 @@ describe.skipIf(!url)('PostgreSQL 18 integration', () => {
     }
   })
 
+  test('applies current administrative roles to user, listing and report reads', async () => {
+    const { db } = database
+    const actor = await insertUser(db)
+    const admin = adminStore(db)
+    const search = () => admin.searchUsers(actor, actor)
+    const listingPage = () => admin.listings({ id: randomUUID(), page: 1 }, actor)
+    const queue = () => admin.reportQueue({ state: 'open', page: 1 }, actor)
+    const dropRole = (role: 'admin' | 'moderator') => db.delete(userRoles)
+      .where(and(eq(userRoles.userId, actor), eq(userRoles.role, role)))
+    const forbidden = { status: 403, code: 'forbidden' }
+
+    try {
+      await db.insert(userRoles).values({ userId: actor, role: 'admin' })
+      await expect(search()).resolves.toMatchObject({ items: [{ id: actor }] })
+      await expect(listingPage()).resolves.toMatchObject({ items: [] })
+      await expect(queue()).resolves.toMatchObject({ items: expect.any(Array) })
+
+      await db.insert(userRoles).values({ userId: actor, role: 'moderator' })
+      await dropRole('admin')
+      await expect(search()).rejects.toMatchObject(forbidden)
+      await expect(admin.searchUsers(actor, '@')).rejects.toMatchObject(forbidden)
+      await expect(listingPage()).resolves.toMatchObject({ items: [] })
+      await expect(queue()).resolves.toMatchObject({ items: expect.any(Array) })
+
+      await dropRole('moderator')
+      await expect(listingPage()).rejects.toMatchObject(forbidden)
+      await expect(queue()).rejects.toMatchObject(forbidden)
+    } finally {
+      await dropRole('admin')
+      await dropRole('moderator')
+    }
+  })
+
   test('admin searches in Cyrillic, edits live roles once and cannot remove the last administrator', async () => {
     const { db } = database
     const store = postgresSessionStore(db)

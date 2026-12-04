@@ -18,6 +18,9 @@ const requestErrors = new Map<number, ApiErrorCode>([
 export function createApp(options: AuthOptions & { trustedProxy?: string }) {
   const app = Fastify({ bodyLimit: 16 * 1024, trustProxy: options.trustedProxy ?? false })
   const monitor = systemMonitor()
+  app.addHook('onRequest', async (_request, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff')
+  })
   if (options.db) {
     const db = options.db
     app.get('/api/health', async (_request, reply) => {

@@ -32,11 +32,16 @@ export async function analytics(tx: Tx, from: string, to: string) {
     WITH e AS (${period}), stock AS (
       SELECT p.*,l.availability,l.moderation_reason,u.state FROM publications p
       JOIN analytics_business_listings l ON l.id=p.listing_id JOIN users u ON u.id=l.owner_id
+    ), searches AS (
+      SELECT details @> '{"empty":true}' AS empty
+      FROM e WHERE kind='catalog' AND (details @> '{"searched":true}' OR details ? 'q')
     ), counts AS (SELECT
       count(*) FILTER (WHERE kind='view')::int AS views, count(DISTINCT user_id) FILTER (WHERE kind='view')::int AS viewers,
       count(*) FILTER (WHERE kind='outbound')::int AS outbound, count(DISTINCT user_id) FILTER (WHERE kind='outbound')::int AS visitors,
       count(*) FILTER (WHERE kind='favorite')::int AS favorites, count(DISTINCT user_id)::int AS active_users FROM e
     ) SELECT counts.*,
+      (SELECT count(*)::int FROM searches) AS searches,
+      (SELECT count(*)::int FROM searches WHERE empty) AS "emptySearches",
       (SELECT count(*)::int FROM stock WHERE withdrawn_at IS NULL AND availability <> 'sold' AND state='active' AND moderation_reason IS NULL) AS active,
       (SELECT count(DISTINCT listing_id)::int FROM stock WHERE published_at >= ${start} AND published_at < ${end}) AS published,
       (SELECT count(DISTINCT listing_id)::int FROM stock WHERE withdrawn_at >= ${start} AND withdrawn_at < ${end}) AS withdrawn,
@@ -72,25 +77,26 @@ export async function analytics(tx: Tx, from: string, to: string) {
     LEFT JOIN visits v ON v.user_id=c.id AND v.day=c.registered+days.n GROUP BY days.n ORDER BY days.n`)).rows
   const data = (await tx.execute<{dimension:string; label:string; n:number}>(sql`
     WITH e AS (${period}), terms AS (
-      SELECT v.*,e.user_id FROM e JOIN publications p ON p.id=e.publication_id JOIN listing_revisions r ON r.id=p.revision_id
+      SELECT v.* FROM e JOIN publications p ON p.id=e.publication_id JOIN listing_revisions r ON r.id=p.revision_id
       CROSS JOIN LATERAL (VALUES ('products',concat_ws(' · ',r.brand,r.model)::text,e.listing_id::text),
         ('brands',lower(r.brand),lower(r.brand)), ('categories',r.category,r.category), ('sizes',lower(r.size),lower(r.size))) v(dimension,label,key)
       WHERE e.kind='view'
       UNION ALL
-      SELECT v.*,e.user_id FROM e CROSS JOIN LATERAL (VALUES
-        ('queries',e.details->>'q',e.details->>'q'), ('emptyQueries',CASE WHEN e.details->>'empty'='true' THEN e.details->>'q' END,e.details->>'q'),
+      SELECT v.* FROM e CROSS JOIN LATERAL (VALUES
         ('unmetBrands',CASE WHEN e.details->>'empty'='true' THEN e.details->>'brand' END,e.details->>'brand'),
         ('unmetCategories',CASE WHEN e.details->>'empty'='true' THEN e.details->>'category' END,e.details->>'category'),
         ('filters',CASE WHEN e.details ? 'brand' THEN 'Бренд' END,'brand'),
         ('filters',CASE WHEN e.details ? 'category' THEN 'Категория' END,'category'),
         ('filters',CASE WHEN e.details ? 'size' THEN 'Размер' END,'size')) v(dimension,label,key) WHERE e.kind='catalog'
     ), totals AS (SELECT dimension,key,max(label) label,count(*)::int n FROM terms WHERE nullif(label,'') IS NOT NULL
-      GROUP BY dimension,key HAVING dimension NOT IN ('queries','emptyQueries') OR count(DISTINCT user_id)>=3),
+      GROUP BY dimension,key),
     ranked AS (SELECT *,row_number() OVER(PARTITION BY dimension ORDER BY n DESC,label,key) rank FROM totals)
     SELECT dimension,label,n FROM ranked WHERE rank<=10 ORDER BY dimension,rank`)).rows
-  const dimensions = ['products','brands','categories','sizes','queries','emptyQueries','unmetBrands','unmetCategories','filters']
+  const dimensions = ['products','brands','categories','sizes','unmetBrands','unmetCategories','filters']
   const ranks = Object.fromEntries(dimensions.map((key) => [key,data.filter((r) => r.dimension === key)]))
-  return insightsSchema.parse({ ...info, from, to, audience, catalog, funnel, retention, days, ranks })
+  const report = insightsSchema.parse({ ...info, from, to, audience, catalog, funnel, retention, days, ranks })
+  // A Mini App already open during deployment may still require the retired fields.
+  return { ...report, ranks: { ...report.ranks, queries: [], emptyQueries: [] } }
 }
 
 export async function marketing(tx: Tx, telegramApp?: string) {

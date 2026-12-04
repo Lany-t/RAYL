@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -10,19 +10,21 @@ const script = fileURLToPath(new URL('../scripts/report.mjs', import.meta.url))
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const privateText = 'test-only-details-omitted'
 
-function render(kind, report) {
+function render(kind, report, expectedStatus = 0) {
   const directory = mkdtempSync(join(tmpdir(), 'rayl-report-test-'))
   const input = join(directory, 'input.json')
   const summary = join(directory, 'summary.md')
   try {
-    writeFileSync(input, JSON.stringify(report))
-    const log = execFileSync(process.execPath, [script, kind, input], {
+    writeFileSync(input, typeof report === 'string' ? report : JSON.stringify(report))
+    const result = spawnSync(process.execPath, [script, kind, input], {
       cwd: root,
       env: { ...process.env, GITHUB_STEP_SUMMARY: summary },
       encoding: 'utf8',
     })
-    assert.ok(!log.includes(privateText))
-    return { summary: readFileSync(summary, 'utf8'), log }
+    assert.equal(result.status, expectedStatus)
+    assert.equal(result.stderr, '')
+    assert.ok(!result.stdout.includes(privateText))
+    return { summary: readFileSync(summary, 'utf8'), log: result.stdout }
   } finally {
     for (const path of [input, summary]) if (existsSync(path)) unlinkSync(path)
     rmdirSync(directory)
@@ -65,6 +67,48 @@ test('image reports retain high-severity IDs, package versions and safe binary l
   assert.ok(!summary.includes(privateText))
   assert.match(log, /HIGH .*CVE-2000-1234/)
   assert.ok(!log.includes('CVE-2000-1235'))
+})
+
+test('ZAP reports count passive alert instances and redact sites and evidence', () => {
+  const instance = { uri: 'https://example.test/' + privateText, evidence: privateText, param: privateText }
+  const alert = (pluginid, riskcode, instances) => ({
+    pluginid, riskcode, instances, name: privateText, riskdesc: privateText, desc: privateText,
+    reference: privateText, count: '999', alertRef: privateText,
+  })
+  const { summary, log } = render('zap', {
+    insights: [{ site: privateText }],
+    site: [{ '@name': privateText, alerts: [
+      alert('10038', '2', [instance, instance]), alert('10021', '1', [instance]),
+    ] }, { alerts: [alert('10038', '2', [instance]), alert('10049', '0', [instance])] }],
+  })
+  for (const output of [summary, log]) {
+    assert.match(output, /High 0 · Medium 3 · Low 1 · Informational 1/)
+    assert.equal([...output.matchAll(/Medium · ZAP rule `10038` · 3 instances/g)].length, 1)
+    assert.match(output, /Low · ZAP rule `10021` · 1 instance/)
+    assert.doesNotMatch(output, /example\.test|999/)
+    assert.ok(!output.includes(privateText))
+  }
+})
+
+test('ZAP reports retain the zero-alert case and fail closed on invalid report metadata', () => {
+  const clean = render('zap', { site: [{ alerts: [] }] })
+  assert.match(clean.summary, /High 0 · Medium 0 · Low 0 · Informational 0/)
+
+  const malformed = [
+    '{' + privateText,
+    { site: [{ alerts: { evidence: privateText } }] },
+    { site: [{ alerts: [{ pluginid: privateText, riskcode: '1', instances: [] }] }] },
+    { site: [{ alerts: [{ pluginid: '10021', riskcode: '4', instances: [] }] }] },
+    { site: [{ alerts: [{ pluginid: '10021', riskcode: '1', instances: privateText }] }] },
+  ]
+  for (const report of malformed) {
+    const { summary, log } = render('zap', report, 1)
+    for (const output of [summary, log]) {
+      assert.match(output, /Structured report unavailable/)
+      assert.doesNotMatch(output, /Alert instances by severity|10021/)
+      assert.ok(!output.includes(privateText))
+    }
+  }
 })
 
 test('Vitest reports retain file and test location without failure text', () => {

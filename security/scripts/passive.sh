@@ -55,5 +55,5 @@ docker exec "$api" node -e "$health" >/dev/null
 docker run --rm --network "$network" --user "$(id -u):$(id -g)" \
   -e HOME=/zap/wrk -v "$reports:/zap/wrk" -v "$PWD/security/configs:/plan:ro" "$zap" \
   zap.sh -dir /zap/wrk/state -cmd -autorun /plan/zap-passive.yaml > "$reports/zap.log" 2>&1
-test -s "$reports/zap-passive.json"
+node security/scripts/report.mjs zap "$reports/zap-passive.json" zap-passive
 printf 'Passive HTTP review completed. Review report privately.\n'

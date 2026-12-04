@@ -18,14 +18,20 @@ test('founder changes the reporting window and reads funnel and retention figure
     const params=new URL(r.request().url()).searchParams
     return r.fulfill({json:{ from:params.get('from'),to:params.get('to'),since:'2025-01-01T00:00:00Z',environment:'test',
       audience:{total:12,new:4,active:9,returning:5,dau:3,wau:9,mau:12},
-      catalog:{active:10,published:2,withdrawn:0,views:12,viewers:6,outbound:4,visitors:3,favorites:2,perUser:12/9,conversion:.5},
+      catalog:{active:10,published:2,withdrawn:0,views:12,viewers:6,outbound:4,visitors:3,favorites:2,
+        searches:8,emptySearches:3,perUser:12/9,conversion:.5},
       funnel:{opened:9,browsed:7,viewed:6,saved:2,clicked:3},retention:[{day:1,eligible:4,returned:2}],
-      days:[],ranks:{products:[],brands:[],categories:[],sizes:[],queries:[],emptyQueries:[],unmetBrands:[],unmetCategories:[],filters:[]},
+      days:[],ranks:{products:[],brands:[],categories:[],sizes:[],unmetBrands:[],unmetCategories:[],
+        filters:[{label:'Бренд',n:4}]},
     }})
   })
   await page.goto('/admin/analytics')
   await expect(page.getByRole('heading',{name:'Воронка покупателя'})).toBeVisible()
   await expect(page.getByText('50% · 2 из 4')).toBeVisible()
+  await expect(page.getByText('Поиски по тексту',{exact:true}).locator('..')).toContainText('8')
+  await expect(page.getByText('Поиски по тексту без результатов',{exact:true}).locator('..')).toContainText('3')
+  await page.getByText('Использованные фильтры',{exact:true}).click()
+  await expect(page.getByText('Бренд',{exact:true})).toBeVisible()
   await page.getByLabel('Период по UTC').selectOption('custom')
   await page.getByLabel('С',{exact:true}).fill('2025-08-01')
   const request=page.waitForRequest((r) => r.url().includes('/internal/analytics?from=2025-08-01&to=2025-08-05'))
