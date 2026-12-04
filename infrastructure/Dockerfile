@@ -35,7 +35,7 @@ RUN --network=none set -eu; \
     test "$(go version /out/gosu)" = '/out/gosu: go1.27.4'; \
     go version -m /out/gosu | grep -Fq 'vcs.revision=29b939aa5bd4dc588af765b8248f6e39150d2565'
 
-FROM postgres:18.7-trixie AS postgres
+FROM postgres:18.7-alpine3.24 AS postgres
 ENV GOSU_VERSION=1.20
 COPY --from=gosu-build --chmod=0755 /out/gosu /usr/local/bin/gosu
 RUN set -eu; \
@@ -45,18 +45,11 @@ RUN set -eu; \
     test "$postgres_uid" -ne 0; \
     test "$(gosu postgres id -u)" = "$postgres_uid"; \
     test "$(gosu postgres id -g)" = "$(id -g postgres)"
-# Debian DSA-6657-1 (Zstandard) and DSA-6682-1 (OpenSSL).
-RUN set -eu; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends --only-upgrade \
-      libzstd1 zstd libssl3t64 openssl openssl-provider-legacy; \
-    for package in libzstd1 zstd; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1.5.7+dfsg-1+deb13u1'; \
-    done; \
-    for package in libssl3t64 openssl openssl-provider-legacy; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1'; \
-    done; \
-    rm -rf /var/lib/apt/lists/*
+# CI candidate using the official Alpine 3.24 package archive.
+RUN apk add --no-cache --upgrade \
+      'libxml2>=2.13.9-r5' \
+      'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+      'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 
 FROM debian:trixie-slim AS ffmpeg-build
 WORKDIR /build

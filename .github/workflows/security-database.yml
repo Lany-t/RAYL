@@ -31,3 +31,5 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends age=1.1.1-1build1
       - run: bash security/scripts/database-controls.sh
+      - name: Verify the logical restore from Debian to Alpine
+        run: bash security/scripts/postgres-alpine-migration.sh
