@@ -113,6 +113,35 @@ try {
 }
 JS
 
+# Record hash, length and access classification for synthetic database media.
+run_check seed-backup-media db_sql -U rayl -d rayl <<'SQL'
+WITH fixture(storage_key, mime_type, visibility, bytes) AS (
+  VALUES
+    ('qa-backup/photo-private', 'image/jpeg', 'private', decode('000102ff00', 'hex')),
+    ('qa-backup/photo-public', 'image/jpeg', 'public', decode('030400fe00', 'hex')),
+    ('qa-backup/video-private', 'video/mp4', 'private', decode('050607ff00', 'hex')),
+    ('qa-backup/video-public', 'video/mp4', 'public', decode('080900fe00', 'hex'))
+), assets AS (
+  INSERT INTO media_assets (storage_key, owner_id, mime_type, status, byte_size, sha256)
+  SELECT fixture.storage_key, users.id, fixture.mime_type, 'ready', octet_length(fixture.bytes),
+         encode(sha256(fixture.bytes), 'hex')
+  FROM fixture CROSS JOIN users WHERE users.telegram_id = 1
+  RETURNING id, storage_key
+)
+INSERT INTO application_media (asset_id, visibility, bytes)
+SELECT assets.id, fixture.visibility, fixture.bytes FROM assets JOIN fixture USING (storage_key);
+SQL
+
+media_manifest() {
+  db_sql -U rayl -d "$1" -Atc "SELECT a.storage_key, a.mime_type, m.visibility,
+         octet_length(m.bytes), encode(sha256(m.bytes), 'hex'),
+         a.byte_size = octet_length(m.bytes) AND a.sha256 = encode(sha256(m.bytes), 'hex')
+    FROM media_assets a JOIN application_media m ON m.asset_id = a.id
+    WHERE starts_with(a.storage_key, 'qa-backup/') ORDER BY a.storage_key"
+}
+media_before=$(media_manifest rayl)
+[[ $(printf '%s\n' "$media_before" | grep -c '|t$') == 4 ]]
+
 mkdir "$fixture_dir/backups"
 RAYL_BACKUP_DIR="$fixture_dir/backups" RAYL_BACKUP_DB_USER=rayl_backup \
   run_check backup-and-restore sh infrastructure/backup.sh --verify
@@ -140,3 +169,11 @@ fi
 run_check decrypt-backup age --decrypt --identity "$identity" --output "$fixture_dir/decrypted.dump" "$ciphertext"
 run_check verify-encrypted-backup cmp "${archives[0]}" "$fixture_dir/decrypted.dump"
 printf 'The synthetic archive was encrypted and restored byte-for-byte without replacing an existing copy.\n'
+
+run_check create-media-restore-db docker compose exec -T db createdb -U postgres --owner=rayl --template=template0 rayl_qa_media_restore
+run_check restore-decrypted-backup docker compose exec -T db pg_restore -U rayl \
+  --dbname=rayl_qa_media_restore --single-transaction --exit-on-error --no-owner --no-acl \
+  < "$fixture_dir/decrypted.dump"
+media_after=$(media_manifest rayl_qa_media_restore)
+[[ "$media_before" == "$media_after" ]]
+printf 'Restored media SHA-256, bytes, type and visibility match all four synthetic records.\n'

@@ -1,4 +1,4 @@
-FROM node:26.13.1-trixie-slim AS workspace
+FROM node:26.14.0-alpine3.24 AS workspace
 WORKDIR /app
 RUN npm install --prefix /opt/tooling --no-audit --no-fund pnpm@12.21.0
 ENV PATH="/opt/tooling/node_modules/.bin:${PATH}"
@@ -51,11 +51,10 @@ RUN apk add --no-cache --upgrade \
       'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
       'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 
-FROM debian:trixie-slim AS ffmpeg-build
+FROM alpine:3.24 AS ffmpeg-build
 WORKDIR /build
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl gcc gnupg libc6-dev libdav1d-dev libx264-dev make nasm pkg-config xz-utils zlib1g-dev \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache ca-certificates curl gcc gnupg libdav1d dav1d-dev \
+      make musl-dev nasm pkgconf x264-dev xz zlib-dev
 RUN set -eu; \
     curl --fail --silent --show-error --location --proto '=https' \
       https://ffmpeg.org/ffmpeg-devel.asc --output release-key.asc; \
@@ -79,17 +78,12 @@ RUN set -eu; \
     install -m 0755 ffmpeg /out/ffmpeg; \
     install -m 0644 COPYING.GPLv2 /out/source/COPYING.GPLv2
 
-FROM node:26.13.1-trixie-slim AS ffmpeg-runtime
-RUN set -eu; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends \
-      libdav1d7 libx264-164 libzstd1 zlib1g libssl3t64 openssl-provider-legacy; \
-    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1'; \
-    for package in libssl3t64 openssl-provider-legacy; do \
-      dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.5.10-1~deb13u1'; \
-    done; \
-    rm -rf /usr/local/lib/node_modules/npm /var/lib/apt/lists/*; \
-    rm -f /usr/local/bin/npm /usr/local/bin/npx
+FROM node:26.14.0-alpine3.24 AS ffmpeg-runtime
+RUN apk add --no-cache --upgrade libdav1d x264-libs zlib 'zstd-libs>=1.6.0-r1' \
+      'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+      'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
+    && rm -rf /usr/local/lib/node_modules/npm \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=ffmpeg-build /out/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-build /out/source/ /usr/local/share/doc/rayl-ffmpeg/
 RUN set -eu; \
@@ -112,6 +106,11 @@ COPY --from=build /app/packages/shared/dist packages/shared/dist
 COPY --from=build /app/database/dist database/dist
 COPY --from=build /app/database/migrations database/migrations
 USER node
+RUN --network=none cd apps/server && node --input-type=module -e '\
+  import sharp from "sharp"; \
+  const pixel = { create: { width: 1, height: 1, channels: 3, background: "white" } }; \
+  const jpeg = await sharp(pixel).jpeg().toBuffer(); \
+  if ((await sharp(jpeg).metadata()).format !== "jpeg") process.exit(1);'
 CMD ["node", "apps/server/dist/main.js"]
 
 # CI candidate until the dependency fixes in Caddy #8368 reach a stable tag.
