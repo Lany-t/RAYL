@@ -12,6 +12,11 @@ case "${RAYL_BACKUP_DIR-}" in
 esac
 
 cd -- "$(dirname -- "$0")/.."
+dump_user=${RAYL_BACKUP_DB_USER-rayl}
+case "$dump_user" in
+  rayl|rayl_backup) ;;
+  *) printf 'RAYL_BACKUP_DB_USER must be rayl or rayl_backup\n' >&2; exit 2 ;;
+esac
 dir=$(mktemp -d "$RAYL_BACKUP_DIR/rayl.XXXXXXXX")
 partial="$dir/publication.partial"
 archive="$dir/publication.dump"
@@ -30,7 +35,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-db pg_dump -U rayl -d rayl --format=custom --no-password > "$partial"
+db pg_dump --username="$dump_user" -d rayl --format=custom --no-password > "$partial"
 db pg_restore --list < "$partial" > /dev/null
 mv -- "$partial" "$archive"
 printf 'Backup: %s\n' "$archive"

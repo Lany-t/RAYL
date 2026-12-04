@@ -2,17 +2,19 @@ import type { Database, DatabaseTransaction } from '@rayl/database'
 import type { CatalogQuery } from '@rayl/shared'
 import { sql } from 'drizzle-orm'
 
+type SearchDetails = { empty: boolean; searched?: true; brand?: string; size?: string; category?: string }
+
 type Event = {
   kind: 'open' | 'catalog' | 'view' | 'outbound' | 'favorite'
   listingId?: string
   publicationId?: string
   campaignId?: string
-  details?: Record<string, string | boolean>
+  details?: SearchDetails
   key?: string
   time?: Date
 }
 
-// Search terms can contain contact details. Only keep short catalog-like phrases.
+// Filter values are user input. Only keep short catalog-like values.
 function term(value?: string) {
   const text = value?.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
   return text && /^[\p{L}\p{N}][\p{L}\p{N} '-]{0,59}$/u.test(text) && !/\d{5}/.test(text)
@@ -20,8 +22,9 @@ function term(value?: string) {
 }
 
 export function searchDetails(query: CatalogQuery, empty: boolean) {
-  const details: Record<string, string | boolean> = { empty }
-  for (const key of ['q', 'brand', 'size', 'category'] as const) {
+  const details: SearchDetails = { empty }
+  if (query.q) details.searched = true
+  for (const key of ['brand', 'size', 'category'] as const) {
     const value = term(query[key])
     if (value) details[key] = value
   }

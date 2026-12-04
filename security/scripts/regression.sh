@@ -4,7 +4,9 @@ umask 077
 cd "$(git rev-parse --show-toplevel)"
 
 unset DATABASE_URL PGPASSWORD TELEGRAM_BOT_TOKEN RAYL_TEST_DATABASE_URL RAYL_LIVE_DATABASE_URL
-unset RAYL_LIVE_CADDY RAYL_LIVE_RESTORE_MANIFEST RAYL_TRUSTED_PROXY RAYL_TELEGRAM_APP
+unset RAYL_LIVE_FIXTURE_DATABASE_URL RAYL_LIVE_CADDY RAYL_LIVE_RESTORE_MANIFEST
+unset RAYL_LIVE_DUMP_FILE RAYL_TRUSTED_PROXY RAYL_TELEGRAM_APP DOCKER_HOST
+export DOCKER_CONTEXT=default
 export RAYL_BUYER_NOTIFICATIONS=0
 mkdir -p "${RUNNER_TEMP:-"$PWD/.tmp"}"
 fixture_dir=$(mktemp -d "${RUNNER_TEMP:-"$PWD/.tmp"}/rayl-regression.XXXXXXXX")
@@ -47,20 +49,29 @@ docker build --file infrastructure/Dockerfile --target postgres -t "$postgres_im
   exit 1
 }
 
-export POSTGRES_PASSWORD
+export POSTGRES_PASSWORD RAYL_DB_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
-db=$(docker run -d -e POSTGRES_PASSWORD -e POSTGRES_USER=rayl_qa -e POSTGRES_DB=rayl_security_qa \
+RAYL_DB_PASSWORD=$(openssl rand -hex 24)
+db=$(docker run -d -e POSTGRES_PASSWORD -e RAYL_DB_PASSWORD -e POSTGRES_DB=rayl \
+  --mount "type=bind,source=$PWD/infrastructure/init-db.sql,target=/docker-entrypoint-initdb.d/10-rayl.sql,readonly" \
   -p 127.0.0.1::5432 "$postgres_image")
 port=$(docker port "$db" 5432/tcp)
 [[ "$port" =~ ^127\.0\.0\.1:([0-9]+)$ ]]
 qa_port=${BASH_REMATCH[1]}
 for ((attempt=0; attempt<45; attempt++)); do
-  if docker exec "$db" pg_isready -h 127.0.0.1 -U rayl_qa -d rayl_security_qa >/dev/null; then break; fi
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d rayl >/dev/null; then break; fi
   sleep 1
 done
-docker exec "$db" pg_isready -h 127.0.0.1 -U rayl_qa -d rayl_security_qa >/dev/null
-export RAYL_TEST_DATABASE_URL="postgresql://rayl_qa:$POSTGRES_PASSWORD@127.0.0.1:$qa_port/rayl_security_qa"
-unset POSTGRES_PASSWORD
+docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d rayl >/dev/null
+postgres_uid=$(docker exec "$db" id -u postgres)
+process_uid=$(docker exec "$db" awk '$1 == "Uid:" { print $3; exit }' /proc/1/status)
+if [[ ! "$postgres_uid" =~ ^[1-9][0-9]*$ || "$process_uid" != "$postgres_uid" ]]; then
+  printf 'PostgreSQL started with an unexpected effective user.\n' >&2
+  exit 1
+fi
+printf 'PostgreSQL is running as the postgres user.\n'
+export RAYL_TEST_DATABASE_URL="postgresql://rayl:$RAYL_DB_PASSWORD@127.0.0.1:$qa_port/rayl"
+unset POSTGRES_PASSWORD RAYL_DB_PASSWORD
 run_test() {
   local label=$1
   shift
@@ -98,6 +109,13 @@ run_playwright browser-regression pnpm test:e2e
 openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj '/CN=localhost' \
   -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$fixture_dir/key.pem" -out "$fixture_dir/cert.pem" \
   >/dev/null 2>&1
-export RAYL_LIVE_DATABASE_URL="$RAYL_TEST_DATABASE_URL"
+export RAYL_RUNTIME_DB_PASSWORD RAYL_BACKUP_DB_PASSWORD
+RAYL_RUNTIME_DB_PASSWORD=$(openssl rand -hex 24)
+RAYL_BACKUP_DB_PASSWORD=$(openssl rand -hex 24)
+run_test live-database-roles docker exec -i -e RAYL_RUNTIME_DB_PASSWORD -e RAYL_BACKUP_DB_PASSWORD \
+  "$db" psql -X --no-password -U postgres -d rayl -v ON_ERROR_STOP=1 < infrastructure/postgres-roles.sql
+export RAYL_LIVE_DATABASE_URL="postgresql://rayl_runtime:$RAYL_RUNTIME_DB_PASSWORD@127.0.0.1:$qa_port/rayl"
+export RAYL_LIVE_FIXTURE_DATABASE_URL="$RAYL_TEST_DATABASE_URL"
+unset RAYL_RUNTIME_DB_PASSWORD RAYL_BACKUP_DB_PASSWORD RAYL_TEST_DATABASE_URL
 export RAYL_LIVE_TLS_KEY="$fixture_dir/key.pem" RAYL_LIVE_TLS_CERT="$fixture_dir/cert.pem"
 run_playwright live-https-regression pnpm test:e2e:live

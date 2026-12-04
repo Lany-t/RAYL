@@ -28,7 +28,7 @@ function AnalyticsResults({ report: r }: {report: Insights}) {
   const value = (n: number|string) => available ? n : 'Нет данных'
   const rolling = (n: number, d: number) => Date.parse(r.to)-Date.parse(since) >= (d-1)*86_400_000 ? n : 'Неполное окно'
   const ranks: [keyof Insights['ranks'],string][] = [['products','Товары'],['brands','Бренды'],['categories','Категории'],['sizes','Размеры'],
-    ['queries','Поисковые запросы'],['emptyQueries','Поиск без результатов'],['unmetBrands','Запрошенные бренды без результатов'],
+    ['unmetBrands','Запрошенные бренды без результатов'],
     ['unmetCategories','Запрошенные категории без результатов'],['filters','Использованные фильтры']]
   const stages: [string,number,number][] = [['Открыли приложение',f.opened,f.opened],['Посмотрели каталог',f.browsed,f.opened],
     ['Открыли карточку',f.viewed,f.browsed],['Сохранили вещь · по желанию',f.saved,f.viewed],['Перешли на внешний лот',f.clicked,f.viewed]]
@@ -54,6 +54,7 @@ function AnalyticsResults({ report: r }: {report: Insights}) {
     <Stats items={ [['Активные объявления сейчас',c.active],['Опубликованы за период',c.published],['Сняты за период',c.withdrawn],
       ['Открытия карточек',value(c.views)],['Уникальные зрители',value(c.viewers)],['Переходы на внешний лот',value(c.outbound)],
       ['Уникальные посетители внешних лотов',value(c.visitors)],['Добавления в избранное',value(c.favorites)],
+      ['Поиски по тексту',value(c.searches)],['Поиски по тексту без результатов',value(c.emptySearches)],
       ['Зрители, перешедшие на тот же лот',c.conversion===null ? 'Нет данных' : percent(c.conversion,1)]] } />
     <h2>Воронка покупателя</h2>
     <p className="application-hint">Доля от предыдущего шага. Для избранного и внешнего перехода база — зрители карточки. Завершение сделки на внешней площадке неизвестно.</p>
@@ -61,7 +62,7 @@ function AnalyticsResults({ report: r }: {report: Insights}) {
       <span>{name}</span><strong>{value(n)}{i>0 && base>0 && ' · '+percent(n,base)}</strong>
       <progress value={n} max={Math.max(1,f.opened)} aria-label={name} /></li>)}</ol>
     <h2>Спрос</h2>
-    <p className="application-hint">Топ-10 за период. Поисковая фраза появляется после запросов трёх разных пользователей.</p>
+    <p className="application-hint">Топ-10 за период.</p>
     {ranks.map(([key,name]) => <details key={key}><summary>{name}</summary>
       {r.ranks[key].length ? <dl className="insight-days">{r.ranks[key].map((v,i) =>
         <div key={i}><dt>{labels[v.label] ?? v.label}</dt><dd>{v.n}</dd></div>)}</dl> : <p>Нет данных.</p>}</details>)}

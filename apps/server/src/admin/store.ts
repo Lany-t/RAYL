@@ -15,7 +15,6 @@ const userFields = {
   id: users.id, telegramId: users.telegramId, displayName: users.displayName, state: users.state,
   telegramUsername: users.telegramUsername,
 }
-const reading = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const
 const pageSize = 20
 type Reader = Pick<Database, 'select'>
 type Actor = { id: string; requestId: string }
@@ -84,27 +83,27 @@ function listingRows(connection: Reader) {
 
 export function adminStore(db: Database) {
   return {
-    async searchUsers(query: string, page = 1, actor?: string) {
+    searchUsers(actor: string, query: string, page = 1) {
       const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ')
       const handle = normalized.startsWith('@')
       const term = handle ? normalized.slice(1) : normalized
-      if (!term) return { items: [], hasNext: false }
-      const needle = sql`rayl_search_text(${term})`
-      const haystack = sql`rayl_user_search(${users.id}, ${users.telegramId}, ${users.telegramUsername},
-        ${users.displayName}, ${users.publicDisplayName}, ${users.publicNickname}, ${users.telegramFirstName}, ${users.telegramLastName})`
-      const fields = [users.telegramUsername, users.displayName, users.publicDisplayName, users.publicNickname, users.telegramFirstName, users.telegramLastName]
-      const exact = or(eq(sql`${users.id}::text`, needle), eq(sql`${users.telegramId}::text`, needle),
-        ...fields.map(field => eq(sql`rayl_search_text(${field})`, needle)))
-      const match = handle ? sql`strpos(rayl_search_text(${users.telegramUsername}), ${needle}) > 0`
-        : sql`strpos(${haystack}, ${needle}) > 0`
       return db.transaction(async (tx) => {
-        if (actor) await lockCurrentRole(tx, actor, 'admin')
+        await lockCurrentRole(tx, actor, 'admin')
+        if (!term) return { items: [], hasNext: false }
+        const needle = sql`rayl_search_text(${term})`
+        const haystack = sql`rayl_user_search(${users.id}, ${users.telegramId}, ${users.telegramUsername},
+          ${users.displayName}, ${users.publicDisplayName}, ${users.publicNickname}, ${users.telegramFirstName}, ${users.telegramLastName})`
+        const fields = [users.telegramUsername, users.displayName, users.publicDisplayName, users.publicNickname, users.telegramFirstName, users.telegramLastName]
+        const exact = or(eq(sql`${users.id}::text`, needle), eq(sql`${users.telegramId}::text`, needle),
+          ...fields.map(field => eq(sql`rayl_search_text(${field})`, needle)))
+        const match = handle ? sql`strpos(rayl_search_text(${users.telegramUsername}), ${needle}) > 0`
+          : sql`strpos(${haystack}, ${needle}) > 0`
         const rows = await tx.select(userFields).from(users).where(and(match,
           term.length >= 3 ? sql`rayl_trigrams(${haystack}) @> rayl_trigrams(${needle})` : undefined))
           .orderBy(desc(sql`coalesce(${exact}, false)`), asc(users.displayName), asc(users.id))
           .limit(pageSize + 1).offset((page - 1) * pageSize)
         return { items: await withRoles(tx, rows.slice(0, pageSize)), hasNext: rows.length > pageSize && page < catalogPageLimit }
-      }, actor ? undefined : reading)
+      })
     },
 
     changeRole(userId: string, actor: Actor, input: ChangeRole) {
@@ -157,10 +156,13 @@ export function adminStore(db: Database) {
       })
     },
 
-    async listings({ id, page }: AdminListingQuery) {
-      const rows = await listingRows(db).where(id ? eq(listings.id, id) : undefined)
-        .orderBy(desc(listings.createdAt), desc(listings.id)).limit(pageSize + 1).offset((page - 1) * pageSize)
-      return { items: rows.slice(0, pageSize), hasNext: rows.length > pageSize && page < catalogPageLimit }
+    listings({ id, page }: AdminListingQuery, actor: string) {
+      return db.transaction(async (tx) => {
+        await lockCurrentRole(tx, actor, 'moderator')
+        const rows = await listingRows(tx).where(id ? eq(listings.id, id) : undefined)
+          .orderBy(desc(listings.createdAt), desc(listings.id)).limit(pageSize + 1).offset((page - 1) * pageSize)
+        return { items: rows.slice(0, pageSize), hasNext: rows.length > pageSize && page < catalogPageLimit }
+      })
     },
 
     moderateListing(id: string, actor: Actor, input: ModerateListing) {
@@ -207,12 +209,15 @@ export function adminStore(db: Database) {
       })
     },
 
-    async reportQueue({ state, page }: ReportQueueQuery) {
+    reportQueue({ state, page }: ReportQueueQuery, actor: string) {
       const open = state === 'open'
       const order = open ? asc : desc
-      const rows = await reportRows(db).where(open ? isNull(reports.decidedAt) : isNotNull(reports.decidedAt))
-        .orderBy(order(reports.createdAt), order(reports.id)).limit(pageSize + 1).offset((page - 1) * pageSize)
-      return { items: rows.slice(0, pageSize).map(serializeReport), hasNext: rows.length > pageSize && page < catalogPageLimit }
+      return db.transaction(async (tx) => {
+        await lockCurrentRole(tx, actor, 'moderator')
+        const rows = await reportRows(tx).where(open ? isNull(reports.decidedAt) : isNotNull(reports.decidedAt))
+          .orderBy(order(reports.createdAt), order(reports.id)).limit(pageSize + 1).offset((page - 1) * pageSize)
+        return { items: rows.slice(0, pageSize).map(serializeReport), hasNext: rows.length > pageSize && page < catalogPageLimit }
+      })
     },
 
     decideReport(id: string, actor: Actor, input: ReportDecision) {
