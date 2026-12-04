@@ -29,7 +29,8 @@ RUN set -eu; \
     git diff --exit-code -- go.mod go.sum
 RUN --network=none set -eu; \
     go mod verify; \
-    git diff --exit-code -- go.mod go.sum; \
+    git diff --exit-code -- go.mod; \
+    printf '%s\n' '8c4feb49ce438ec6d1ac1cc3681b4b68160c5a390051a0b4cc7b4c353f7d2163  go.sum' | sha256sum --check; \
     mkdir -p /out; \
     go build -mod=readonly -trimpath -buildvcs=true -o /out/gosu .; \
     test "$(go version /out/gosu)" = '/out/gosu: go1.27.4'; \
@@ -136,7 +137,7 @@ RUN set -eu; \
       '306ac4222c04587da0595118b2e8703ffae1b3952e7cd171b8be624768b26b16  go.mod' \
       '6163e6551397a4e890b0c9dcd4cbde34e8a4e67faed6501c12c6e70cc20d524b  go.sum' | sha256sum --check; \
     test "$(git diff --cached --name-only | xargs)" = 'go.mod go.sum'; \
-    go list -deps -mod=readonly ./cmd/caddy > /dev/null
+    go mod download all
 RUN --network=none set -eu; \
     go mod verify; \
     git diff --exit-code -- go.mod go.sum; \
