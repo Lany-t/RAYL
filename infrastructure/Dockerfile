@@ -136,7 +136,7 @@ RUN set -eu; \
       '306ac4222c04587da0595118b2e8703ffae1b3952e7cd171b8be624768b26b16  go.mod' \
       '6163e6551397a4e890b0c9dcd4cbde34e8a4e67faed6501c12c6e70cc20d524b  go.sum' | sha256sum --check; \
     test "$(git diff --cached --name-only | xargs)" = 'go.mod go.sum'; \
-    go mod download all
+    go list -deps -mod=readonly ./cmd/caddy > /dev/null
 RUN --network=none set -eu; \
     go mod verify; \
     git diff --exit-code -- go.mod go.sum; \
