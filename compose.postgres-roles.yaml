@@ -1,0 +1,5 @@
+services:
+  api:
+    environment:
+      DATABASE_URL: postgresql://rayl_runtime@db:5432/rayl
+      PGPASSWORD: ${RAYL_RUNTIME_DB_PASSWORD:?Set RAYL_RUNTIME_DB_PASSWORD}
