@@ -13,7 +13,7 @@ jobs:
   database:
     name: Database permissions and backup
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -33,3 +33,5 @@ jobs:
       - run: bash security/scripts/database-controls.sh
       - name: Verify the logical restore from Debian to Alpine
         run: bash security/scripts/postgres-alpine-migration.sh
+      - name: Run the Compose API under the restricted PostgreSQL role
+        run: bash security/scripts/compose-db-runtime.sh
