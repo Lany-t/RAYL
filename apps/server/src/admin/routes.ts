@@ -24,7 +24,7 @@ export async function adminRoutes(app: FastifyInstance, { admin, user }: RouteOp
   app.get('/admin/users', async (request) => {
     const actor = await user(request, 'admin')
     const { q, page } = validate(adminUserSearchSchema, request.query)
-    return adminUsersSchema.parse(await admin.searchUsers(q, page, actor))
+    return adminUsersSchema.parse(await admin.searchUsers(actor, q, page))
   })
 
   app.put('/admin/users/:id/roles', async (request) => {
@@ -41,8 +41,8 @@ export async function adminRoutes(app: FastifyInstance, { admin, user }: RouteOp
   })
 
   app.get('/admin/listings', async (request) => {
-    await user(request, 'moderator')
-    return adminListingPageSchema.parse(await admin.listings(validate(adminListingQuerySchema, request.query)))
+    const actor = await user(request, 'moderator')
+    return adminListingPageSchema.parse(await admin.listings(validate(adminListingQuerySchema, request.query), actor))
   })
 
   app.put('/admin/listings/:id/moderation', async (request) => {
@@ -59,8 +59,8 @@ export async function adminRoutes(app: FastifyInstance, { admin, user }: RouteOp
   })
 
   app.get('/admin/reports', async (request) => {
-    await user(request, 'moderator')
-    return adminReportsSchema.parse(await admin.reportQueue(validate(reportQueueQuerySchema, request.query)))
+    const actor = await user(request, 'moderator')
+    return adminReportsSchema.parse(await admin.reportQueue(validate(reportQueueQuerySchema, request.query), actor))
   })
 
   app.put('/admin/reports/:id/decision', async (request) => {

@@ -100,13 +100,17 @@ test.skipIf(!url)('enforces workspace permissions and preserves review history a
 
 test.skipIf(!url)('searches every stored user field and paginates exact matches first',async()=>{
   const {db,close}=openDatabase(url!)
+  let administratorId: string | undefined
   try {
     const suffix=randomUUID().slice(0,8)
     const telegramId=BigInt(randomInt(1e12,1e14))
     const [first]=await db.insert(users).values({telegramId,telegramUsername:'rayl_'+suffix,displayName:'Светлана  Ёлкина Бета'+suffix,
       telegramFirstName:'Элеонора'+suffix,telegramLastName:'Фамилия'+suffix,publicDisplayName:'Salon '+suffix}).returning()
+    administratorId=first.id
+    await db.insert(userRoles).values({userId:first.id,role:'admin'})
     await db.insert(users).values(Array.from({length:21},(_,i)=>({telegramId:telegramId+BigInt(i+1),displayName:suffix+' результат '+i})))
-    const search=adminStore(db).searchUsers
+    const admin=adminStore(db)
+    const search=(query:string,page?:number)=>admin.searchUsers(first.id,query,page)
     for (const q of [first.id,first.id.slice(0,8),String(telegramId),String(telegramId).slice(2),suffix+' результат',
       '@RAYL_'+suffix,'rayl_'+suffix,'сВЕТЛАНА    ёЛКИНА','фАМИЛИЯ'+suffix,'ЭЛЕОНОРА'+suffix,'SALON '+suffix]) {
       const result=await search(q)
@@ -123,6 +127,7 @@ test.skipIf(!url)('searches every stored user field and paginates exact matches 
     expect((await search(suffix)).items[0]?.id).toBe(first.id)
     expect((await search("%' OR '1'='1")).items).toEqual([])
   } finally {
+    if(administratorId) await db.delete(userRoles).where(and(eq(userRoles.userId,administratorId),eq(userRoles.role,'admin')))
     await close()
   }
 })
